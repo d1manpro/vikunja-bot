@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package bot
+
+import (
+	"context"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/d1manpro/vikunja-bot/internal/service"
+	"github.com/d1manpro/vikunja-bot/internal/storage"
+	"github.com/d1manpro/vikunja-bot/internal/vikunja"
+	"github.com/mymmrac/telego"
+)
+
+func TestAuthorizedUpdates(t *testing.T) {
+	allowed := func(id int64) bool { return id == 11 || id == 22 }
+	for _, tc := range []struct {
+		name string
+		upd  telego.Update
+		want bool
+	}{
+		{"private message", messageUpdate(11, 11, 42, "private", "/start"), true},
+		{"second user", messageUpdate(22, 22, 42, "private", "/start"), true},
+		{"unauthorized", messageUpdate(33, 33, 42, "private", "/start"), false},
+		{"private wrong chat", messageUpdate(11, 22, 42, "private", "/start"), false},
+		{"group", messageUpdate(11, -11, 42, "group", "/start"), false},
+		{"channel", telego.Update{ChannelPost: &telego.Message{}}, false},
+		{"inline", telego.Update{CallbackQuery: &telego.CallbackQuery{From: telego.User{ID: 11}, InlineMessageID: "old"}}, false},
+		{"private callback", callbackUpdate(11, 11, 42, "token"), true},
+		{"callback from other chat", callbackUpdate(11, 22, 42, "token"), false},
+		{"callback from stranger", callbackUpdate(33, 33, 42, "token"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, got := authorizedUpdate(tc.upd, allowed); got != tc.want {
+				t.Errorf("authorization = %t, expected %t", got, tc.want)
+			}
+		})
+	}
+}
+
+func messageUpdate(from, chat int64, id int, kind, text string) telego.Update {
+	return telego.Update{Message: &telego.Message{
+		From: &telego.User{ID: from}, Chat: telego.Chat{ID: chat, Type: kind}, MessageID: id, Text: text,
+	}}
+}
+
+func callbackUpdate(from, chat int64, msg int, code string) telego.Update {
+	return telego.Update{CallbackQuery: &telego.CallbackQuery{
+		ID: "test-callback", From: telego.User{ID: from}, Data: code,
+		Message: &telego.Message{Chat: telego.Chat{ID: chat, Type: "private"}, MessageID: msg, Date: 1},
+	}}
+}
+
+type fakeTelegram struct {
+	Telegram
+	nextMessage int
+	lastAnswer  string
+}
+
+func (t *fakeTelegram) SendMessage(_ context.Context, p *telego.SendMessageParams) (*telego.Message, error) {
+	t.nextMessage++
+	return &telego.Message{MessageID: t.nextMessage, Text: p.Text}, nil
+}
+
+func (t *fakeTelegram) EditMessageText(_ context.Context, p *telego.EditMessageTextParams) (*telego.Message, error) {
+	return &telego.Message{MessageID: p.MessageID, Text: p.Text}, nil
+}
+
+func (t *fakeTelegram) AnswerCallbackQuery(_ context.Context, p *telego.AnswerCallbackQueryParams) error {
+	t.lastAnswer = p.Text
+	return nil
+}
+
+type fakeStore struct {
+	Store
+	byUser map[storage.Key]storage.Dialog
+}
+
+func (s *fakeStore) State(_ context.Context, key storage.Key) (storage.Preferences, storage.Dialog, error) {
+	return storage.Preferences{InboxID: 15}, s.byUser[key], nil
+}
+
+func (s *fakeStore) SetDialog(_ context.Context, key storage.Key, d storage.Dialog) error {
+	s.byUser[key] = d
+	return nil
+}
+
+func (s *fakeStore) ClearDialog(_ context.Context, key storage.Key) error {
+	delete(s.byUser, key)
+	return nil
+}
+
+func (s *fakeStore) ConsumeDialog(_ context.Context, key storage.Key, d storage.Dialog) (bool, error) {
+	if s.byUser[key] != d {
+		return false, nil
+	}
+	delete(s.byUser, key)
+	return true, nil
+}
+
+type fakeTasks struct {
+	service.TaskAPI
+	updated, created int
+}
+
+func (f *fakeTasks) Project(_ context.Context, id int64) (vikunja.Project, error) {
+	return vikunja.Project{ID: id, Title: "Inbox", MaxPermission: new(2)}, nil
+}
+
+func (f *fakeTasks) Task(_ context.Context, id int64) (vikunja.Task, error) {
+	return vikunja.Task{ID: id, ProjectID: 15, MaxPermission: new(2), Done: f.updated > 0}, nil
+}
+
+func (f *fakeTasks) UpdateTask(_ context.Context, id int64, change vikunja.TaskChanges) (vikunja.Task, error) {
+	if change.Done != nil && *change.Done {
+		f.updated++
+	}
+	return vikunja.Task{ID: id, ProjectID: 15, Done: f.updated > 0}, nil
+}
+
+func (f *fakeTasks) CreateTask(_ context.Context, project int64, title string) (vikunja.Task, error) {
+	f.created++
+	return vikunja.Task{ID: 123, ProjectID: project, Title: title}, nil
+}
+
+func newTestBot() (*Bot, *fakeTelegram, *fakeStore, *fakeTasks, *fakeTasks) {
+	tg := &fakeTelegram{nextMessage: 50}
+	db := &fakeStore{byUser: make(map[storage.Key]storage.Dialog)}
+	first, second := &fakeTasks{}, &fakeTasks{}
+	app := New(tg, db, slog.New(slog.DiscardHandler), [2]User{
+		{storage.Key{TelegramID: 11}, service.New(first, vikunja.Account{})},
+		{storage.Key{TelegramID: 22}, service.New(second, vikunja.Account{})},
+	})
+	return app, tg, db, first, second
+}
+
+func TestCallbackBindingAndReplay(t *testing.T) {
+	app, tg, _, first, second := newTestBot()
+	user := app.users[11]
+	_, actions := makeKeyboard(keyboard{{{"Finish", action{kind: completeAction, task: 123}}}})
+	user.screen = screen{chatID: 11, messageID: 41, actions: actions, expiresAt: time.Now().Add(time.Minute)}
+	var token string
+	for token = range actions {
+	}
+	if len(token) == 0 || len(token) > 64 {
+		t.Fatal("invalid callback token size")
+	}
+
+	handle := func(update telego.Update) {
+		app.HandleBatch(t.Context(), []telego.Update{update})
+	}
+	handle(callbackUpdate(33, 33, 41, token))
+	if tg.lastAnswer != "" {
+		t.Fatal("unauthorized sender received an answer")
+	}
+	handle(callbackUpdate(22, 22, 41, token))
+	if tg.lastAnswer == "" || second.updated != 0 {
+		t.Fatal("second authorized user was able to invoke another user's action")
+	}
+	handle(callbackUpdate(11, 11, 40, token))
+	handle(callbackUpdate(11, 11, 41, token+"123"))
+	if first.updated != 0 {
+		t.Fatal("forged message ID or callback token was accepted")
+	}
+	handle(callbackUpdate(11, 11, 41, token))
+	handle(callbackUpdate(11, 11, 41, token))
+	if first.updated != 1 {
+		t.Fatalf("expected one completion, got %d", first.updated)
+	}
+}
+
+func TestCreationDialogConsumedOnce(t *testing.T) {
+	app, tg, db, first, second := newTestBot()
+	handle := func(update telego.Update) {
+		app.HandleBatch(t.Context(), []telego.Update{update})
+	}
+	handle(messageUpdate(11, 11, 50, "private", "/add"))
+	key := app.users[11].Key
+	if got := db.byUser[key]; got.Kind != newTaskDialog || got.ProjectID != 15 || got.MessageID != tg.nextMessage {
+		t.Fatalf("wrong dialog state: %+v", got)
+	}
+	handle(messageUpdate(11, 11, 50, "private", "Old update"))
+	handle(messageUpdate(22, 22, 54, "private", "Other user's input"))
+	if first.created != 0 || second.created != 0 {
+		t.Fatal("old input or another user's input created a task")
+	}
+
+	// A new session after restart can resume a persisted prompt.
+	user := app.users[11].User
+	app.users[11] = &session{User: user}
+	input := messageUpdate(11, 11, 55, "private", "New task")
+	handle(input)
+	handle(input)
+	if first.created != 1 || db.byUser[key].Kind != "" {
+		t.Fatal("the recovered dialog was not consumed exactly once")
+	}
+}
+
+func TestPlainTextAndTelegramLimit(t *testing.T) {
+	got := plainDescription(`<p>A &amp; B</p><script>secret</script><br><b>&lt;c&gt;</b><style>hidden</style>`, 100)
+	if got != "A & B\n<c>" {
+		t.Errorf("unexpected displayed description: %q", got)
+	}
+	if got := shorten(strings.Repeat("🙂", 8), 5); got != "🙂🙂…" {
+		t.Errorf("unexpected UTF-16 truncation: %q", got)
+	}
+}

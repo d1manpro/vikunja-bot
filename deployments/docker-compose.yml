@@ -1,0 +1,67 @@
+services:
+  bot:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    environment:
+      BOT_TOKEN: "${BOT_TOKEN:?Set BOT_TOKEN in .env}"
+      ALLOWED_TELEGRAM_USER_IDS: "${ALLOWED_TELEGRAM_USER_IDS:?Set ALLOWED_TELEGRAM_USER_IDS in .env}"
+      TELEGRAM_PROXY: "${TELEGRAM_PROXY:-}"
+      VIKUNJA_URL: "${VIKUNJA_URL:?Set VIKUNJA_URL in .env}"
+      VIKUNJA_API_TOKEN: "${VIKUNJA_API_TOKEN:?Set VIKUNJA_API_TOKEN in .env}"
+      VIKUNJA_API_TOKEN_SECONDARY: "${VIKUNJA_API_TOKEN_SECONDARY:?Set VIKUNJA_API_TOKEN_SECONDARY in .env}"
+      DB_HOST: "${DB_HOST:-mariadb}"
+      DB_PORT: "${DB_PORT:-3306}"
+      DB_USER: "${DB_USER:?Set DB_USER in .env}"
+      DB_PASSWORD: "${DB_PASSWORD:?Set DB_PASSWORD in .env}"
+      DB_NAME: "${DB_NAME:?Set DB_NAME in .env}"
+      LOG_LEVEL: "${LOG_LEVEL:-info}"
+      HEALTH_FILE: /tmp/telegram-contact
+    depends_on:
+      mariadb:
+        condition: service_healthy
+    networks:
+      - data
+      - egress
+    read_only: true
+    tmpfs:
+      - /tmp:uid=65532,gid=65532,mode=0700
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "/vikunja-bot", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    stop_grace_period: 25s
+    restart: unless-stopped
+
+  mariadb:
+    image: mariadb:11.8
+    environment:
+      MARIADB_DATABASE: "${DB_NAME:?Set DB_NAME in .env}"
+      MARIADB_USER: "${DB_USER:?Set DB_USER in .env}"
+      MARIADB_PASSWORD: "${DB_PASSWORD:?Set DB_PASSWORD in .env}"
+      MARIADB_ROOT_PASSWORD: "${DB_ROOT_PASSWORD:?Set DB_ROOT_PASSWORD in .env}"
+    volumes:
+      - mariadb-data:/var/lib/mysql
+    networks:
+      - data
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+      start_period: 30s
+    restart: unless-stopped
+
+networks:
+  data:
+    internal: true
+  egress:
+
+volumes:
+  mariadb-data:
