@@ -83,25 +83,23 @@ func run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	vikHTTP := vikunja.HTTPClient()
 	defer vikHTTP.CloseIdleConnections()
 	botID, _, _ := strings.Cut(cfg.BotToken, ":")
-	var users [2]bot.User
-	var accountIDs [2]int64
-	for i, user := range cfg.Users {
-		client := vikunja.New(cfg.VikunjaURL, user.APIToken, vikHTTP)
-		account, err := client.Account(startup)
-		if err != nil {
-			var apiErr *vikunja.APIError
-			if errors.As(err, &apiErr) {
-				log.Error("Vikunja account check failed", "account_slot", i+1, "status", apiErr.Status, "code", apiErr.Code)
-			}
-			return fmt.Errorf("verify Vikunja account %d; check VIKUNJA_URL and the token's GET /user permission", i+1)
+	client := vikunja.New(cfg.VikunjaURL, cfg.VikunjaAPIToken, vikHTTP)
+	account, err := client.Account(startup)
+	if err != nil {
+		var apiErr *vikunja.APIError
+		if errors.As(err, &apiErr) {
+			log.Error("Vikunja account check failed", "status", apiErr.Status, "code", apiErr.Code)
 		}
-		accountIDs[i] = account.ID
-		fingerprint := sha256.Sum256(fmt.Appendf(nil, "%s\x00%s\x00%d", botID, cfg.VikunjaURL, account.ID))
-		users[i] = bot.User{Key: storage.Key{TelegramID: user.TelegramID, Account: fingerprint}, Tasks: service.New(client, account)}
+		return errors.New("verify Vikunja account; check VIKUNJA_URL and the token's GET /user permission")
 	}
-	if accountIDs[0] == accountIDs[1] {
-		return errors.New("the two Vikunja API tokens must belong to different Vikunja accounts")
+
+	fingerprint := sha256.Sum256(fmt.Appendf(nil, "%s\x00%s\x00%d", botID, cfg.VikunjaURL, account.ID))
+	tasks := service.New(client, account)
+	users := make([]bot.User, 0, len(cfg.AllowedTelegramUserIDs))
+	for _, id := range cfg.AllowedTelegramUserIDs {
+		users = append(users, bot.User{Key: storage.Key{TelegramID: id, Account: fingerprint}, Tasks: tasks})
 	}
+
 	cancel()
 
 	log.Info("starting Telegram long polling", "socks5_enabled", cfg.TelegramProxy != nil, "allowed_users", len(users))
