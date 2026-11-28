@@ -8,6 +8,7 @@ English is the primary language of the project. Use English for documentation, c
 
 - Edit files only when the user explicitly asks for changes, and stay within the requested scope. Preserve the user's uncommitted changes and existing settings. For analysis or explanation requests, answer without editing files.
 - Use Git only for read-only operations such as `git status`, `git diff`, `git log`, and `git show`. The user handles operations that change the index, branches, history, configuration, or a remote repository.
+- Do all changes on a separate branch.
 - When a commit is needed, prepare a short English commit message for the user. Follow the repository's format, such as `feat: add task filters` or `fix: preserve task due dates`.
 - Check the working tree and read the relevant packages before editing. Keep changes focused and reuse existing interfaces and methods.
 

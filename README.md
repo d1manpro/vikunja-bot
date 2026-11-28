@@ -1,5 +1,7 @@
 # vikunja-bot
 
+[![CI](https://github.com/d1manpro/vikunja-bot/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/d1manpro/vikunja-bot/actions/workflows/ci.yml)
+
 A self-hosted Telegram bot for managing tasks in [Vikunja](https://vikunja.io/). The bot works in private chats with exactly two configured Telegram accounts. Its interface is available in English and Russian, with English as the default. Each account uses its own scoped Vikunja API token.
 
 ## Features
@@ -76,6 +78,7 @@ cp .env.example .env
 
 ```dotenv
 BOT_TOKEN=
+BOT_IMAGE=
 BOT_LANGUAGE=en
 ALLOWED_TELEGRAM_USER_IDS=123456789,987654321
 TELEGRAM_PROXY=
@@ -95,12 +98,17 @@ LOG_LEVEL=info
 - Set `TELEGRAM_PROXY=socks5://proxy.example.com:1080` for an open proxy or `socks5://user:password@proxy.example.com:1080` for username/password authentication. Percent-encode reserved characters in credentials, such as `@` as `%40`. Leave the variable empty for direct Telegram access.
 - Choose separate strong values for `DB_PASSWORD`, which the bot uses, and `DB_ROOT_PASSWORD`, which Compose passes to MariaDB for initialization. Use single quotes around dotenv values that contain dollar signs. MariaDB initializes users and credentials on an empty volume.
 - Use the Compose service name `mariadb` for `DB_HOST`. For Vikunja and SOCKS5, use addresses reachable from inside the bot container. A loopback address inside that container refers to the bot container itself.
-- `BOT_LANGUAGE` sets the Telegram interface language for both users. Use `en` for English or `ru` for Russian. An omitted or empty value selects English. To switch a running Compose deployment, update `.env` and run `docker compose --env-file .env -f deployments/docker-compose.yml up -d --build bot`.
+- `BOT_IMAGE` optionally selects a published container image. Leave it empty for a local build.
+- `BOT_LANGUAGE` sets the Telegram interface language for both users. Use `en` for English or `ru` for Russian. An omitted or empty value selects English. To apply a language change, update `.env` and use the deployment commands below to recreate the bot.
 - `LOG_LEVEL` accepts standard Go slog levels including `debug`, `info`, `warn` and `error`. Compose sets `HEALTH_FILE` for the bot's internal health probe.
 
 ### 4. Deploy with Docker Compose
 
-Run from the repository root.
+Run from the repository root and use the commands for your deployment mode.
+
+#### Build from source
+
+Leave `BOT_IMAGE` empty in `.env`. This mode also works for development and before the first image is published.
 
 ```bash
 docker compose --env-file .env -f deployments/docker-compose.yml config --quiet
@@ -109,11 +117,26 @@ docker compose --env-file .env -f deployments/docker-compose.yml ps
 docker compose --env-file .env -f deployments/docker-compose.yml logs -f bot
 ```
 
+#### Deploy a published image
+
+After the first successful publication to GitHub Container Registry (GHCR), set `BOT_IMAGE` in `.env` to an available version tag. The published images run on Linux AMD64.
+
+```dotenv
+BOT_IMAGE=ghcr.io/d1manpro/vikunja-bot:0.1.0
+```
+
+```bash
+docker compose --env-file .env -f deployments/docker-compose.yml pull bot
+docker compose --env-file .env -f deployments/docker-compose.yml up -d --no-build
+```
+
+Pin a version tag so that an update happens when you choose a new version. Compose uses the same MariaDB service and volume in both modes.
+
 MariaDB uses the internal data network and a persistent named volume. The bot also joins an egress network for Vikunja and Telegram. Neither service publishes ports. The bot runs as a non-root user with a read-only root filesystem. Both containers use `unless-stopped` and Docker starts them after a host reboot when the Docker service is enabled. The bot health check measures recent successful Telegram polling.
 
 ### Update
 
-Back up the database first. Obtain the new source, review changes to `.env.example`, and rerun the deploy command. The bot applies embedded SQL migrations at startup. Keep the same Compose project and named volume to retain settings. To rotate Vikunja or Telegram tokens, update `.env` and rerun `up -d`. Use the same two Vikunja accounts to retain their saved preferences.
+Back up the database first. For a published-image deployment, update `BOT_IMAGE` and repeat the pull and startup commands. For a local build, obtain the new source, review changes to `.env.example`, and rebuild with Compose. The bot applies embedded SQL migrations at startup. Keep the same Compose project and named volume to retain settings. To rotate Vikunja or Telegram tokens, update `.env` and recreate the bot using the startup command for your deployment mode. Use the same two Vikunja accounts to retain their saved preferences.
 
 ### Backup and restore
 
@@ -163,6 +186,31 @@ make build
 ```
 
 The test suite uses local HTTP mocks and a loopback SOCKS5 server. It requires permission to bind local sockets and works with sample tokens. For a manual run, export the variables from `.env`, point `DB_HOST` to a reachable MariaDB server with an initialized user and database, and run `./bin/vikunja-bot`.
+
+## Contributing and CI
+
+Create a separate branch for every change, including documentation changes, and open a GitHub pull request targeting `main`. Merge through the pull request after review and a passing CI check.
+
+The **CI** workflow runs on pull requests targeting `main`, pushes to `main`, and manual requests. Its single `ci` job checks Go formatting, dependency integrity, static analysis, race-enabled tests, the Go build, and the Compose configuration using dummy values. It cancels superseded runs for the same pull request or ref and uses the built-in Go cache. Docker image builds run in the release workflow.
+
+For the `main` GitHub ruleset, require pull requests and linear history, restrict deletions, block force pushes, and require the `ci` status check from GitHub Actions. Confirm the exact check name after the first successful CI run. GitHub may display it under the **CI** workflow.
+
+## Releasing
+
+Use [Semantic Versioning](https://semver.org/). A stable Git tag such as `v1.2.3` publishes `ghcr.io/d1manpro/vikunja-bot:1.2.3` and updates `latest`. A prerelease such as `v1.2.3-rc.1` publishes only its version tag. SemVer build metadata is retained in the version label, with `+` represented as `_` in the Docker tag.
+
+To publish the first release, merge the release changes through a pull request and wait for CI on `main` to pass. Then a maintainer can run the following commands.
+
+```bash
+git switch main
+git pull --ff-only origin main
+git tag -a v0.1.0 -m "Release v0.1.0"
+git push origin refs/tags/v0.1.0
+```
+
+The **Release** workflow verifies that the tagged commit belongs to `main` and runs the race-enabled tests before publishing the Linux AMD64 image. It authenticates to GHCR with GitHub Actions' built-in token. Releases run sequentially. A retry reuses an existing version image when its source, version, and revision match, so it can finish updating `latest` after a partial publication. The workflow publishes images and leaves deployment to the operator.
+
+Check the workflow result and the package's tags after publication. To make the image available for anonymous pulls, set the GHCR package visibility to **Public** after the first successful publication. Published images include the AGPL-3.0-only license and OCI labels linking the image to its source repository and exact revision. The corresponding source is available at the release's Git tag.
 
 ## Troubleshooting
 

@@ -1,0 +1,183 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+*"
+
+permissions:
+  contents: read
+  packages: write
+
+defaults:
+  run:
+    shell: bash
+
+# Serialize publication across versions because stable releases share latest.
+concurrency:
+  group: release-ghcr
+  queue: max
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: publish
+    if: github.event.created
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Validate the release tag
+        id: release
+        env:
+          LC_ALL: C
+        run: |
+          number='(0|[1-9][0-9]*)'
+          identifier="($number|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)"
+          semver="^v$number\.$number\.$number(-$identifier(\.$identifier)*)?(\+[0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*)?$"
+          if [[ ! "$GITHUB_REF_NAME" =~ $semver ]]; then
+            echo "::error::The tag must be v followed by a valid Semantic Version."
+            exit 1
+          fi
+
+          version=${GITHUB_REF_NAME#v}
+          # Docker tags do not allow +. SemVer identifiers cannot contain _.
+          docker_tag=${version/+/_}
+          if (( ${#docker_tag} > 128 )); then
+            echo "::error::The version exceeds the Docker tag length limit."
+            exit 1
+          fi
+
+          stable=true
+          if [[ "${version%%+*}" == *-* ]]; then
+            stable=false
+          fi
+          {
+            printf 'image=ghcr.io/%s\n' "${GITHUB_REPOSITORY,,}"
+            printf 'version=%s\n' "$version"
+            printf 'docker_tag=%s\n' "$docker_tag"
+            printf 'stable=%s\n' "$stable"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Check out the tagged source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the tagged commit is on main
+        id: commit
+        run: |
+          if ! git merge-base --is-ancestor HEAD refs/remotes/origin/main; then
+            echo "::error::Release tags must point to a commit in main."
+            exit 1
+          fi
+          printf 'sha=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Test the tagged commit with the race detector
+        run: go test -race ./...
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Sign in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check for an existing version
+        id: published
+        env:
+          IMAGE: ${{ steps.release.outputs.image }}
+          DOCKER_TAG: ${{ steps.release.outputs.docker_tag }}
+          VERSION: ${{ steps.release.outputs.version }}
+          REVISION: ${{ steps.commit.outputs.sha }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          repository="${IMAGE#ghcr.io/}"
+          # Request the push scope as well so this works before the package exists.
+          registry_token=$(curl --silent --show-error --fail --max-time 30 --get \
+            --user "$GITHUB_ACTOR:$GHCR_TOKEN" \
+            --data-urlencode "scope=repository:$repository:pull,push" \
+            --data-urlencode 'service=ghcr.io' https://ghcr.io/token \
+            | jq -er '(.token // .access_token) | strings | select(length > 0)')
+          printf '::add-mask::%s\n' "$registry_token"
+          status=$(curl --silent --show-error --max-time 30 --head --output /dev/null --write-out '%{http_code}' \
+            --header "Authorization: Bearer $registry_token" \
+            --header 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json' \
+            "https://ghcr.io/v2/$repository/manifests/$DOCKER_TAG")
+          if [[ "$status" == 404 ]]; then
+            exit 0
+          elif [[ "$status" != 200 ]]; then
+            printf '::error::GHCR manifest lookup failed with HTTP %s.\n' "$status"
+            exit 1
+          fi
+
+          reference="$IMAGE:$DOCKER_TAG"
+          format='{"digest":{{json .Manifest.Digest}},"image":{{json .Image}}}'
+          existing=$(docker buildx imagetools inspect "$reference" --format "$format")
+          if ! digest=$(jq -er '.digest | strings | select(test("^sha256:[0-9a-f]{64}$"))' <<< "$existing"); then
+            echo "::error::The existing image digest is missing or invalid."
+            exit 1
+          fi
+          source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          if ! jq -e --arg version "$VERSION" --arg revision "$REVISION" --arg source "$source" '
+            .image | (.["linux/amd64"] // .)
+            | .os == "linux" and .architecture == "amd64"
+            and .config.Labels["org.opencontainers.image.source"] == $source
+            and .config.Labels["org.opencontainers.image.version"] == $version
+            and .config.Labels["org.opencontainers.image.revision"] == $revision
+          ' <<< "$existing" > /dev/null; then
+            echo "::error::The existing image does not match this source, version, and revision."
+            exit 1
+          fi
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+          printf 'Reusing existing version %s\n' "$reference"
+
+      - name: Generate image metadata
+        id: metadata
+        if: steps.published.outputs.digest == ''
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ steps.release.outputs.image }}
+          flavor: latest=false
+          tags: type=raw,value=${{ steps.release.outputs.docker_tag }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.description=Self-hosted Telegram bot for managing Vikunja tasks
+            org.opencontainers.image.licenses=AGPL-3.0-only
+            org.opencontainers.image.version=${{ steps.release.outputs.version }}
+            org.opencontainers.image.revision=${{ steps.commit.outputs.sha }}
+
+      - name: Build and publish the versioned image
+        id: build
+        if: steps.published.outputs.digest == ''
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.metadata.outputs.tags }}
+          labels: ${{ steps.metadata.outputs.labels }}
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: "false"
+
+      - name: Update latest for a stable release
+        if: steps.release.outputs.stable == 'true'
+        env:
+          IMAGE: ${{ steps.release.outputs.image }}
+          DIGEST: ${{ steps.published.outputs.digest || steps.build.outputs.digest }}
+        run: |
+          if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::The release image digest is missing or invalid."
+            exit 1
+          fi
+          docker buildx imagetools create --prefer-index=false --tag "$IMAGE:latest" "$IMAGE@$DIGEST"

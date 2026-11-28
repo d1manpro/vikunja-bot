@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    name: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Check Go formatting
+        run: |
+          unformatted=$(gofmt -l .)
+          if [[ -n "$unformatted" ]]; then
+            printf 'Run gofmt on these files:\n'
+            sed 's/^/  /' <<< "$unformatted"
+            exit 1
+          fi
+
+      - name: Verify Go modules
+        run: |
+          go mod download
+          go mod verify
+
+      - name: Vet
+        run: make vet
+
+      - name: Test with the race detector
+        run: go test -race ./...
+
+      - name: Check Go build
+        run: go build ./...
+
+      - name: Validate Docker Compose
+        env:
+          BOT_TOKEN: "100:01234567890123456789012345678901234"
+          ALLOWED_TELEGRAM_USER_IDS: "123456789,987654321"
+          VIKUNJA_URL: "https://vikunja.example.invalid"
+          VIKUNJA_API_TOKEN: "ci-token-one"
+          VIKUNJA_API_TOKEN_SECONDARY: "ci-token-two"
+          DB_USER: "ci"
+          DB_PASSWORD: "ci-db-password"
+          DB_NAME: "ci"
+          DB_ROOT_PASSWORD: "ci-root-password"
+        run: docker compose --env-file /dev/null -f deployments/docker-compose.yml config --quiet

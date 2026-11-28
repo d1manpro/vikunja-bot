@@ -8,3 +8,5 @@
 !internal
 !internal/**
 **/*_test.go
+**/.env
+**/.env.*
