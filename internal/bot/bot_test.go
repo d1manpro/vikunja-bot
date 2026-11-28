@@ -140,9 +140,10 @@ func newTestBot(language config.Language) (*Bot, *fakeTelegram, *fakeStore, *fak
 	tg := &fakeTelegram{nextMessage: 50}
 	db := &fakeStore{byUser: make(map[storage.Key]storage.Dialog)}
 	first, second := &fakeTasks{}, &fakeTasks{}
-	app := New(tg, db, slog.New(slog.DiscardHandler), [2]User{
+	app := New(tg, db, slog.New(slog.DiscardHandler), []User{
 		{storage.Key{TelegramID: 11}, service.New(first, vikunja.Account{})},
 		{storage.Key{TelegramID: 22}, service.New(second, vikunja.Account{})},
+		{storage.Key{TelegramID: 33}, service.New(first, vikunja.Account{})},
 	}, language)
 	return app, tg, db, first, second
 }
@@ -162,7 +163,7 @@ func TestCallbackBindingAndReplay(t *testing.T) {
 	handle := func(update telego.Update) {
 		app.HandleBatch(t.Context(), []telego.Update{update})
 	}
-	handle(callbackUpdate(33, 33, 41, token))
+	handle(callbackUpdate(44, 44, 41, token))
 	if tg.lastAnswer != "" {
 		t.Fatal("unauthorized sender received an answer")
 	}

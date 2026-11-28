@@ -65,7 +65,6 @@ jobs:
           ALLOWED_TELEGRAM_USER_IDS: "123456789,987654321"
           VIKUNJA_URL: "https://vikunja.example.invalid"
           VIKUNJA_API_TOKEN: "ci-token-one"
-          VIKUNJA_API_TOKEN_SECONDARY: "ci-token-two"
           DB_USER: "ci"
           DB_PASSWORD: "ci-db-password"
           DB_NAME: "ci"

@@ -4,15 +4,16 @@ package config
 
 import (
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 )
 
 func TestLoad(t *testing.T) {
 	env := map[string]string{
-		"BOT_TOKEN": "12345:01234567890123456789012345678901234", "ALLOWED_TELEGRAM_USER_IDS": " 12345, 67890 ",
+		"BOT_TOKEN": "12345:01234567890123456789012345678901234", "ALLOWED_TELEGRAM_USER_IDS": " 12345, 67890, 99999 ",
 		"VIKUNJA_URL": "https://Vikunja.example.test/prefix/", "VIKUNJA_API_TOKEN": "sample-one",
-		"VIKUNJA_API_TOKEN_SECONDARY": "sample-two", "DB_USER": "bot", "DB_PASSWORD": "sample-password",
+		"DB_USER": "bot", "DB_PASSWORD": "sample-password",
 		"DB_NAME": "bot", "LOG_LEVEL": "debug",
 	}
 	read := func(k string) string { return env[k] }
@@ -20,9 +21,19 @@ func TestLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Users[0] != (User{12345, "sample-one"}) || cfg.Users[1] != (User{67890, "sample-two"}) {
-		t.Fatal("tokens were not bound to IDs in configuration order")
+	if !slices.Equal(cfg.AllowedTelegramUserIDs, []int64{12345, 67890, 99999}) || cfg.VikunjaAPIToken != "sample-one" {
+		t.Fatal("unexpected allowlist or Vikunja token")
 	}
+	single, err := load(func(key string) string {
+		if key == "ALLOWED_TELEGRAM_USER_IDS" {
+			return "12345"
+		}
+		return read(key)
+	})
+	if err != nil || !slices.Equal(single.AllowedTelegramUserIDs, []int64{12345}) {
+		t.Fatalf("single-user allowlist rejected: %v", err)
+	}
+
 	if cfg.Language != English || cfg.TelegramProxy != nil || cfg.Database.Address != "mariadb:3306" || cfg.LogLevel != slog.LevelDebug ||
 		cfg.VikunjaURL.String() != "https://vikunja.example.test/prefix" {
 		t.Fatal("defaults or normalized URL are incorrect")
@@ -52,13 +63,14 @@ func TestLoad(t *testing.T) {
 	for _, tc := range []struct{ key, value string }{
 		{"BOT_TOKEN", "bad-secret"},
 		{"BOT_LANGUAGE", "de"},
-		{"ALLOWED_TELEGRAM_USER_IDS", "12345"},
+		{"ALLOWED_TELEGRAM_USER_IDS", ""},
 		{"ALLOWED_TELEGRAM_USER_IDS", "12345,12345"},
 		{"ALLOWED_TELEGRAM_USER_IDS", "12345,0"},
 		{"ALLOWED_TELEGRAM_USER_IDS", "12345, 4503599627370496"},
-		{"ALLOWED_TELEGRAM_USER_IDS", "1,2,3"},
-		{"VIKUNJA_API_TOKEN_SECONDARY", "sample-one"},
-		{"VIKUNJA_API_TOKEN_SECONDARY", "bad-secret\n"},
+		{"ALLOWED_TELEGRAM_USER_IDS", "1,2,2"},
+		{"ALLOWED_TELEGRAM_USER_IDS", "1,,2"},
+		{"VIKUNJA_API_TOKEN", ""},
+		{"VIKUNJA_API_TOKEN", "bad-secret\n"},
 		{"VIKUNJA_URL", "https://bad-secret@example.test"},
 		{"VIKUNJA_URL", "https://example.test/api/v2"},
 		{"DB_PORT", "65536"}, {"DB_HOST", "https://example.test"},

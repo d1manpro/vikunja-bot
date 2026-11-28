@@ -4,7 +4,6 @@ package config
 
 import (
 	"errors"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/url"
@@ -13,11 +12,6 @@ import (
 	"strconv"
 	"strings"
 )
-
-type User struct {
-	TelegramID int64
-	APIToken   string
-}
 
 type Database struct {
 	Address  string
@@ -34,13 +28,14 @@ const (
 )
 
 type Config struct {
-	BotToken      string
-	Language      Language
-	Users         [2]User
-	TelegramProxy *url.URL
-	VikunjaURL    *url.URL
-	Database      Database
-	LogLevel      slog.Level
+	BotToken               string
+	Language               Language
+	AllowedTelegramUserIDs []int64
+	VikunjaAPIToken        string
+	TelegramProxy          *url.URL
+	VikunjaURL             *url.URL
+	Database               Database
+	LogLevel               slog.Level
 }
 
 var botTokenPattern = regexp.MustCompile(`^[0-9]+:[A-Za-z0-9_-]{35}$`)
@@ -64,24 +59,19 @@ func load(env func(string) string) (Config, error) {
 		return cfg, errors.New("BOT_LANGUAGE must be en or ru")
 	}
 
-	ids := strings.Split(env("ALLOWED_TELEGRAM_USER_IDS"), ",")
-	if len(ids) != len(cfg.Users) {
-		return cfg, errors.New("ALLOWED_TELEGRAM_USER_IDS must contain exactly two distinct positive IDs")
-	}
-	tokenKeys := [...]string{"VIKUNJA_API_TOKEN", "VIKUNJA_API_TOKEN_SECONDARY"}
-	for i, raw := range ids {
+	seen := make(map[int64]bool)
+	for _, raw := range strings.Split(env("ALLOWED_TELEGRAM_USER_IDS"), ",") {
 		id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
-		if err != nil || id <= 0 || id >= 1<<52 || (i == 1 && id == cfg.Users[0].TelegramID) {
-			return cfg, errors.New("ALLOWED_TELEGRAM_USER_IDS must contain exactly two distinct positive Telegram IDs")
+		if err != nil || id <= 0 || id >= 1<<52 || seen[id] {
+			return cfg, errors.New("ALLOWED_TELEGRAM_USER_IDS must contain one or more distinct positive Telegram IDs")
 		}
-		token := env(tokenKeys[i])
-		if token == "" || strings.ContainsFunc(token, func(r rune) bool { return r <= ' ' || r >= 127 }) {
-			return cfg, fmt.Errorf("%s must be a nonempty bearer token without spaces", tokenKeys[i])
-		}
-		cfg.Users[i] = User{TelegramID: id, APIToken: token}
+		seen[id] = true
+		cfg.AllowedTelegramUserIDs = append(cfg.AllowedTelegramUserIDs, id)
 	}
-	if cfg.Users[0].APIToken == cfg.Users[1].APIToken {
-		return cfg, errors.New("VIKUNJA_API_TOKEN and VIKUNJA_API_TOKEN_SECONDARY must be distinct")
+
+	cfg.VikunjaAPIToken = env("VIKUNJA_API_TOKEN")
+	if cfg.VikunjaAPIToken == "" || strings.ContainsFunc(cfg.VikunjaAPIToken, func(r rune) bool { return r <= ' ' || r >= 127 }) {
+		return cfg, errors.New("VIKUNJA_API_TOKEN must be a nonempty bearer token without spaces")
 	}
 
 	var err error

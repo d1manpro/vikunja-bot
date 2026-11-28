@@ -53,7 +53,7 @@ type session struct {
 	screen screen
 }
 
-func New(client Telegram, store Store, log *slog.Logger, users [2]User, language config.Language) *Bot {
+func New(client Telegram, store Store, log *slog.Logger, users []User, language config.Language) *Bot {
 	b := &Bot{language: language, telegram: client, store: store, log: log, users: make(map[int64]*session, len(users))}
 	for _, user := range users {
 		b.users[user.Key.TelegramID] = &session{User: user}

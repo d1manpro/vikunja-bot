@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/d1manpro/vikunja-bot/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/d1manpro/vikunja-bot/actions/workflows/ci.yml)
 
-A self-hosted Telegram bot for managing tasks in [Vikunja](https://vikunja.io/). The bot works in private chats with exactly two configured Telegram accounts. Its interface is available in English and Russian, with English as the default. Each account uses its own scoped Vikunja API token.
+A self-hosted Telegram bot for managing tasks in [Vikunja](https://vikunja.io/). The bot works in private chats with allowlisted Telegram accounts. Its interface is available in English and Russian, with English as the default. All allowlisted users share one scoped Vikunja API token.
 
 ## Features
 
@@ -29,7 +29,7 @@ Vikunja stores every task in a project. Give each account a writable project to 
 
 - A Linux server with Docker Engine and the Docker Compose plugin.
 - Vikunja 2.8.0 or newer with REST API v2, reachable from the bot container.
-- A Telegram bot token and the numeric IDs of two Telegram users.
+- A Telegram bot token and one or more numeric Telegram user IDs.
 - Network access to Telegram, either directly or through a SOCKS5 proxy.
 - Go 1.26.11 or newer for development outside Docker.
 
@@ -37,7 +37,7 @@ Vikunja stores every task in a project. Give each account a writable project to 
 
 ### 1. Create the Telegram bot
 
-Open [@BotFather](https://t.me/BotFather), send `/newbot`, and save the token securely. Send `/setjoingroups` and disable group invitations. Have each of the two intended users open the bot and send `/start` before the service starts.
+Open [@BotFather](https://t.me/BotFather), send `/newbot`, and save the token securely. Send `/setjoingroups` and disable group invitations. Have each intended user open the bot and send `/start` before the service starts.
 
 To find the numeric IDs, read the sender IDs from the pending Bot API updates before starting polling. This Bash example reads the token silently and passes it to curl through stdin. It requires curl and jq.
 
@@ -50,13 +50,13 @@ printf 'url = "https://api.telegram.org/bot%s/getUpdates"\n' "$setup_bot_token" 
 unset setup_bot_token
 ```
 
-Compare each ID with the sender you expect. If both users have yet to send a message, have them send one each and repeat the command. Existing pollers and webhooks must be stopped before using `getUpdates`.
+Compare each ID with the sender you expect. If an intended user is missing, ask them to send a message and repeat the command. Existing pollers and webhooks must be stopped before using `getUpdates`.
 
-### 2. Create two Vikunja API tokens
+### 2. Create a Vikunja API token
 
-Sign in separately as each of the two Vikunja users. In **Settings → API Tokens**, create a scoped token and choose an expiry. Use separate Vikunja accounts to keep private projects separate. Shared projects are visible to both accounts according to Vikunja permissions.
+In the Vikunja account you want the bot to use, open **Settings → API Tokens**, create a scoped token, and choose an expiry. Every allowlisted Telegram user can access the tasks and projects available to this account within the token’s scopes. Inbox preferences, time zones, and dialogs are stored separately per Telegram user.
 
-Grant the following scopes for each token. The scope IDs can also be inspected through the instance's authenticated `GET /api/v2/routes` endpoint. [Vikunja API v2 documentation](https://vikunja.io/docs/api-v2/) · [API token settings](https://vikunja.io/help/settings#api-tokens)
+Grant the following scopes for the token. The scope IDs can also be inspected through the instance's authenticated `GET /api/v2/routes` endpoint. [Vikunja API v2 documentation](https://vikunja.io/docs/api-v2/) · [API token settings](https://vikunja.io/help/settings#api-tokens)
 
 | Group | Scopes | Used for |
 | --- | --- | --- |
@@ -84,7 +84,6 @@ ALLOWED_TELEGRAM_USER_IDS=123456789,987654321
 TELEGRAM_PROXY=
 VIKUNJA_URL=https://vikunja.example.com
 VIKUNJA_API_TOKEN=
-VIKUNJA_API_TOKEN_SECONDARY=
 DB_HOST=mariadb
 DB_PORT=3306
 DB_USER=vikunja_bot
@@ -94,12 +93,12 @@ DB_ROOT_PASSWORD=
 LOG_LEVEL=info
 ```
 
-- Put the first user's token in `VIKUNJA_API_TOKEN` and the second user's token in `VIKUNJA_API_TOKEN_SECONDARY`. The order must match `ALLOWED_TELEGRAM_USER_IDS`. Startup verifies that the tokens resolve to different Vikunja accounts.
+- Set `VIKUNJA_API_TOKEN` and list the allowed numeric Telegram IDs in `ALLOWED_TELEGRAM_USER_IDS`, separated by commas.
 - Set `TELEGRAM_PROXY=socks5://proxy.example.com:1080` for an open proxy or `socks5://user:password@proxy.example.com:1080` for username/password authentication. Percent-encode reserved characters in credentials, such as `@` as `%40`. Leave the variable empty for direct Telegram access.
 - Choose separate strong values for `DB_PASSWORD`, which the bot uses, and `DB_ROOT_PASSWORD`, which Compose passes to MariaDB for initialization. Use single quotes around dotenv values that contain dollar signs. MariaDB initializes users and credentials on an empty volume.
 - Use the Compose service name `mariadb` for `DB_HOST`. For Vikunja and SOCKS5, use addresses reachable from inside the bot container. A loopback address inside that container refers to the bot container itself.
 - `BOT_IMAGE` optionally selects a published container image. Leave it empty for a local build.
-- `BOT_LANGUAGE` sets the Telegram interface language for both users. Use `en` for English or `ru` for Russian. An omitted or empty value selects English. To apply a language change, update `.env` and use the deployment commands below to recreate the bot.
+- `BOT_LANGUAGE` sets the Telegram interface language for all users. Use `en` for English or `ru` for Russian. An omitted or empty value selects English. To apply a language change, update `.env` and use the deployment commands below to recreate the bot.
 - `LOG_LEVEL` accepts standard Go slog levels including `debug`, `info`, `warn` and `error`. Compose sets `HEALTH_FILE` for the bot's internal health probe.
 
 ### 4. Deploy with Docker Compose
@@ -136,7 +135,7 @@ MariaDB uses the internal data network and a persistent named volume. The bot al
 
 ### Update
 
-Back up the database first. For a published-image deployment, update `BOT_IMAGE` and repeat the pull and startup commands. For a local build, obtain the new source, review changes to `.env.example`, and rebuild with Compose. The bot applies embedded SQL migrations at startup. Keep the same Compose project and named volume to retain settings. To rotate Vikunja or Telegram tokens, update `.env` and recreate the bot using the startup command for your deployment mode. Use the same two Vikunja accounts to retain their saved preferences.
+Back up the database first. For a published-image deployment, update `BOT_IMAGE` and repeat the pull and startup commands. For a local build, obtain the new source, review changes to `.env.example`, and rebuild with Compose. The bot applies embedded SQL migrations at startup. Keep the same Compose project and named volume to retain settings. To rotate Vikunja or Telegram tokens, update `.env` and recreate the bot using the startup command for your deployment mode. Keep the same Vikunja account when rotating its token to retain saved preferences. When upgrading from a two-token deployment, only state associated with the chosen Vikunja account remains active.
 
 ### Backup and restore
 
@@ -216,10 +215,10 @@ Check the workflow result and the package's tags after publication. To make the 
 
 | Symptom | Check |
 | --- | --- |
-| The bot stays silent | Verify both numeric IDs and send `/start` in a private chat. Check container logs for startup or polling errors. |
+| The bot stays silent | Verify the numeric user IDs and send `/start` in a private chat. Check container logs for startup or polling errors. |
 | Telegram reports 409 | Stop competing instances or remove any configured webhook before using long polling. |
 | Telegram polling shows SOCKS5 errors | Check the hostname, port and URL-encoded credentials from the container's network. Check that the proxy allows `api.telegram.org:443`. |
-| Vikunja returns 401 or 403 | Review token expiry and scopes, the token order, and each account's project permissions. |
+| Vikunja returns 401 or 403 | Review token expiry and scopes, and the Vikunja account's project permissions. |
 | Vikunja routes return 404 or HTML | Check the instance base URL and proxy routing to `/api/v2`. Upgrade to a supported Vikunja version. |
 | Inbox is unavailable | Choose a writable project in the bot settings or set the default project in Vikunja. |
 | MariaDB fails at startup | Verify the service name, port and credentials. An existing volume retains its original users and passwords. |

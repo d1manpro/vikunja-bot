@@ -32,7 +32,7 @@ English is the primary language of the project. Use English for documentation, c
 
 ## Access and security
 
-- Verify the numeric Telegram user ID and private chat before accessing storage or Vikunja or sending a reply. Keep each of the two Telegram IDs bound to its own Vikunja account. The order of the IDs in the environment determines their token assignments.
+- Verify the numeric Telegram user ID and private chat before accessing storage or Vikunja or sending a reply. All allowlisted Telegram users share a single scoped Vikunja API token. Keep preferences, dialogs, and callbacks scoped per Telegram user.
 - Keep callback actions bound to the user, chat, and message. Consume callback actions and validated dialog replies before writing to Vikunja to prevent duplicate operations on replay.
 - Route every Telegram Bot API call, including `getUpdates`, through the shared Telego HTTP client. When `TELEGRAM_PROXY` is set, the transport uses SOCKS5 exclusively, including when the proxy fails.
 - Use dummy credentials in tests and examples. Keep real tokens, passwords, message contents, and URLs containing credentials out of logs and artifacts. Configure local runs through `.env`.
@@ -40,7 +40,7 @@ English is the primary language of the project. Use English for documentation, c
 
 ## Interface and configuration
 
-- `BOT_LANGUAGE` selects one interface language for both users. `en` is the default and `ru` selects Russian. Add both translations for new buttons, messages, prompts, and errors in `internal/bot/localization.go`. Preserve the number and types of format arguments.
+- `BOT_LANGUAGE` selects one interface language for all users. `en` is the default and `ru` selects Russian. Add both translations for new buttons, messages, prompts, and errors in `internal/bot/localization.go`. Preserve the number and types of format arguments.
 - Keep error handling and error types in the service layer. Translate errors when rendering the Telegram response. Treat Vikunja titles and descriptions as user data and preserve the existing text handling.
 - When changing environment variables, update validation, `.env.example`, README, and the Compose configuration wherever the variable is used.
 
