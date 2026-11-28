@@ -13,7 +13,7 @@ import (
 func Title(text string) (string, error) {
 	text = strings.TrimSpace(text)
 	if text == "" || utf8.RuneCountInString(text) > 250 || strings.ContainsFunc(text, unicode.IsControl) {
-		return "", ValidationError("Введите название одной строкой, от 1 до 250 символов.")
+		return "", ErrInvalidTitle
 	}
 	return text, nil
 }
@@ -23,7 +23,7 @@ func Description(text string) (string, error) {
 	if utf8.RuneCountInString(text) > 3500 || strings.ContainsFunc(text, func(r rune) bool {
 		return unicode.IsControl(r) && r != '\n' && r != '\r' && r != '\t'
 	}) {
-		return "", ValidationError("Введите описание длиной до 3500 символов.")
+		return "", ErrInvalidDescription
 	}
 	// Vikunja stores HTML. Escape the user's text and preserve line breaks.
 	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
@@ -33,11 +33,11 @@ func Description(text string) (string, error) {
 func ParseTimezone(text string) (*time.Location, error) {
 	text = strings.TrimSpace(text)
 	if len(text) == 0 || len(text) > 100 || text == "Local" || strings.ContainsAny(text, "\\ \t\r\n") {
-		return nil, ValidationError("Введите часовой пояс IANA, например Europe/Samara или UTC.")
+		return nil, ErrInvalidTimezone
 	}
 	tz, err := time.LoadLocation(text)
 	if err != nil {
-		return nil, ValidationError("Введите часовой пояс IANA, например Europe/Samara или UTC.")
+		return nil, ErrInvalidTimezone
 	}
 	return tz, nil
 }
@@ -58,5 +58,5 @@ func ParseDue(text string, tz *time.Location) (time.Time, error) {
 		}
 		return t, nil
 	}
-	return time.Time{}, ValidationError("Введите дату в формате ГГГГ-ММ-ДД или ГГГГ-ММ-ДД ЧЧ:ММ.")
+	return time.Time{}, ErrInvalidDueDate
 }

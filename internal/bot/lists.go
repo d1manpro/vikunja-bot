@@ -24,14 +24,14 @@ func (ui *interaction) showProjects(ctx context.Context, a action) error {
 		return ui.showProjects(ctx, a)
 	}
 	a.page = page
-	title := "Проекты"
+	title := ui.tr(msgProjects)
 	switch a.kind {
 	case inboxPickerAction:
-		title = "Выберите проект для Inbox"
+		title = ui.tr(msgInboxPickerTitle)
 	case movePickerAction:
-		title = "Выберите проект для перемещения"
+		title = ui.tr(msgMovePickerTitle)
 	case addPickerAction:
-		title = "Выберите проект для новой задачи"
+		title = ui.tr(msgAddPickerTitle)
 	}
 
 	rows := keyboard{}
@@ -55,10 +55,10 @@ func (ui *interaction) showProjects(ctx context.Context, a action) error {
 		}
 	}
 	if len(rows) == 0 {
-		title += "\n\nНа этой странице нет подходящих проектов."
+		title += "\n\n" + ui.tr(msgNoMatchingProjects)
 	}
 	title += pageLabel(page, result.TotalPages)
-	return ui.render(ctx, title, append(append(rows, pages(a, page, result.TotalPages)), ui.navigation(a.back)...))
+	return ui.render(ctx, title, append(append(rows, ui.pages(a, page, result.TotalPages)), ui.navigation(a.back)...))
 }
 
 func (ui *interaction) showTasks(ctx context.Context, a action) error {
@@ -67,14 +67,14 @@ func (ui *interaction) showTasks(ctx context.Context, a action) error {
 	if a.view == service.Inbox {
 		a.project = ui.session.Tasks.InboxID(ui.prefs.InboxID)
 		if a.project <= 0 {
-			return ui.inboxUnavailable(ctx, a, service.ErrNoInbox.Error())
+			return ui.inboxUnavailable(ctx, a, ui.errorText(service.ErrNoInbox))
 		}
 	}
 	if a.project > 0 {
 		var err error
 		project, err = ui.session.Tasks.Project(ctx, a.project)
 		if a.view == service.Inbox && isMissingProject(err) {
-			return ui.inboxUnavailable(ctx, a, "Проект Inbox недоступен. Выберите другой проект.")
+			return ui.inboxUnavailable(ctx, a, ui.tr(msgInboxUnavailable))
 		}
 		if err != nil {
 			return err
@@ -82,9 +82,9 @@ func (ui *interaction) showTasks(ctx context.Context, a action) error {
 	}
 	switch a.view {
 	case service.Today:
-		title = "Сегодня · " + ui.tz().String()
+		title = ui.tr(msgToday) + " · " + ui.tz().String()
 	case service.Upcoming:
-		title = "Предстоящие · " + ui.tz().String()
+		title = ui.tr(msgUpcoming) + " · " + ui.tz().String()
 	case service.Inbox:
 		title = "Inbox · " + shortenLine(project.Title, 90)
 	case service.Project:
@@ -110,21 +110,22 @@ func (ui *interaction) showTasks(ctx context.Context, a action) error {
 			continue
 		}
 		text.WriteString("\n\n")
-		text.WriteString(taskText(task, projects[task.ProjectID], ui.tz(), false))
+		text.WriteString(ui.taskText(task, projects[task.ProjectID], ui.tz(), false))
 		rows = append(rows, []button{{fmt.Sprintf("#%d %s", task.ID, task.Title), action{kind: taskAction, task: task.ID, back: &a}}})
 	}
 	if len(rows) == 0 {
-		text.WriteString("\n\nЗадач нет.")
+		text.WriteString("\n\n")
+		text.WriteString(ui.tr(msgNoTasks))
 	}
-	rows = append(rows, pages(a, page, result.TotalPages))
+	rows = append(rows, ui.pages(a, page, result.TotalPages))
 	if project.Writable() {
-		rows = append(rows, []button{{"Добавить задачу", action{kind: addAction, project: project.ID, back: &a}}})
+		rows = append(rows, []button{{ui.tr(msgAddTask), action{kind: addAction, project: project.ID, back: &a}}})
 	}
 	return ui.render(ctx, text.String(), append(rows, ui.navigation(a.back)...))
 }
 
 func (ui *interaction) inboxUnavailable(ctx context.Context, a action, text string) error {
-	rows := keyboard{{{"Выбрать проект Inbox", action{kind: inboxPickerAction, back: &action{kind: settingsAction}}}}}
+	rows := keyboard{{{ui.tr(msgPickInbox), action{kind: inboxPickerAction, back: &action{kind: settingsAction}}}}}
 	return ui.render(ctx, text, append(rows, ui.navigation(a.back)...))
 }
 

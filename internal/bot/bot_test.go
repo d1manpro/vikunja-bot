@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/d1manpro/vikunja-bot/internal/config"
 	"github.com/d1manpro/vikunja-bot/internal/service"
 	"github.com/d1manpro/vikunja-bot/internal/storage"
 	"github.com/d1manpro/vikunja-bot/internal/vikunja"
@@ -58,14 +59,20 @@ type fakeTelegram struct {
 	Telegram
 	nextMessage int
 	lastAnswer  string
+	lastText    string
+	lastButtons *telego.InlineKeyboardMarkup
 }
 
 func (t *fakeTelegram) SendMessage(_ context.Context, p *telego.SendMessageParams) (*telego.Message, error) {
 	t.nextMessage++
+	t.lastText = p.Text
+	t.lastButtons, _ = p.ReplyMarkup.(*telego.InlineKeyboardMarkup)
 	return &telego.Message{MessageID: t.nextMessage, Text: p.Text}, nil
 }
 
 func (t *fakeTelegram) EditMessageText(_ context.Context, p *telego.EditMessageTextParams) (*telego.Message, error) {
+	t.lastText = p.Text
+	t.lastButtons = p.ReplyMarkup
 	return &telego.Message{MessageID: p.MessageID, Text: p.Text}, nil
 }
 
@@ -111,7 +118,10 @@ func (f *fakeTasks) Project(_ context.Context, id int64) (vikunja.Project, error
 }
 
 func (f *fakeTasks) Task(_ context.Context, id int64) (vikunja.Task, error) {
-	return vikunja.Task{ID: id, ProjectID: 15, MaxPermission: new(2), Done: f.updated > 0}, nil
+	return vikunja.Task{
+		ID: id, ProjectID: 15, Title: "Задача из Vikunja", Description: "Original description",
+		MaxPermission: new(2), Done: f.updated > 0,
+	}, nil
 }
 
 func (f *fakeTasks) UpdateTask(_ context.Context, id int64, change vikunja.TaskChanges) (vikunja.Task, error) {
@@ -126,19 +136,19 @@ func (f *fakeTasks) CreateTask(_ context.Context, project int64, title string) (
 	return vikunja.Task{ID: 123, ProjectID: project, Title: title}, nil
 }
 
-func newTestBot() (*Bot, *fakeTelegram, *fakeStore, *fakeTasks, *fakeTasks) {
+func newTestBot(language config.Language) (*Bot, *fakeTelegram, *fakeStore, *fakeTasks, *fakeTasks) {
 	tg := &fakeTelegram{nextMessage: 50}
 	db := &fakeStore{byUser: make(map[storage.Key]storage.Dialog)}
 	first, second := &fakeTasks{}, &fakeTasks{}
 	app := New(tg, db, slog.New(slog.DiscardHandler), [2]User{
 		{storage.Key{TelegramID: 11}, service.New(first, vikunja.Account{})},
 		{storage.Key{TelegramID: 22}, service.New(second, vikunja.Account{})},
-	})
+	}, language)
 	return app, tg, db, first, second
 }
 
 func TestCallbackBindingAndReplay(t *testing.T) {
-	app, tg, _, first, second := newTestBot()
+	app, tg, _, first, second := newTestBot(config.English)
 	user := app.users[11]
 	_, actions := makeKeyboard(keyboard{{{"Finish", action{kind: completeAction, task: 123}}}})
 	user.screen = screen{chatID: 11, messageID: 41, actions: actions, expiresAt: time.Now().Add(time.Minute)}
@@ -173,7 +183,7 @@ func TestCallbackBindingAndReplay(t *testing.T) {
 }
 
 func TestCreationDialogConsumedOnce(t *testing.T) {
-	app, tg, db, first, second := newTestBot()
+	app, tg, db, first, second := newTestBot(config.English)
 	handle := func(update telego.Update) {
 		app.HandleBatch(t.Context(), []telego.Update{update})
 	}
@@ -196,6 +206,69 @@ func TestCreationDialogConsumedOnce(t *testing.T) {
 	handle(input)
 	if first.created != 1 || db.byUser[key].Kind != "" {
 		t.Fatal("the recovered dialog was not consumed exactly once")
+	}
+}
+
+func TestTelegramLanguage(t *testing.T) {
+	for _, tc := range []struct {
+		language                           config.Language
+		menu, today, help, prompt          string
+		validation, complete, status, done string
+		stale                              string
+	}{
+		{config.English, "Vikunja tasks", "Today", "/help — show help", "Enter a title for the new task.",
+			"Enter a single-line title", "Complete", "Status: Open", "Task completed.", "This button has expired."},
+		{config.Russian, "Задачи Vikunja", "Сегодня", "/help — помощь", "Введите название новой задачи.",
+			"Введите название одной строкой", "Завершить", "Статус: Открыта", "Задача завершена.", "Кнопка устарела."},
+	} {
+		t.Run(string(tc.language), func(t *testing.T) {
+			app, tg, _, _, _ := newTestBot(tc.language)
+			handle := func(id int, text string) {
+				app.HandleBatch(t.Context(), []telego.Update{messageUpdate(11, 11, id, "private", text)})
+			}
+			wantText := func(want string) {
+				t.Helper()
+				if !strings.Contains(tg.lastText, want) {
+					t.Fatalf("message %q does not contain %q", tg.lastText, want)
+				}
+			}
+			buttonData := func(want string) string {
+				t.Helper()
+				if tg.lastButtons != nil {
+					for _, row := range tg.lastButtons.InlineKeyboard {
+						for _, button := range row {
+							if button.Text == want {
+								return button.CallbackData
+							}
+						}
+					}
+				}
+				t.Fatalf("button %q is missing", want)
+				return ""
+			}
+
+			handle(80, "/start")
+			wantText(tc.menu)
+			buttonData(tc.today)
+			handle(81, "/help")
+			wantText(tc.help)
+			handle(82, "/add")
+			wantText(tc.prompt)
+			handle(83, strings.Repeat("x", 251))
+			wantText(tc.validation)
+			handle(84, "New task")
+			wantText(tc.status)
+			wantText("Задача из Vikunja")
+			wantText("Original description")
+
+			callback := callbackUpdate(11, 11, tg.nextMessage, buttonData(tc.complete))
+			app.HandleBatch(t.Context(), []telego.Update{callback})
+			wantText(tc.done)
+			app.HandleBatch(t.Context(), []telego.Update{callback})
+			if !strings.Contains(tg.lastAnswer, tc.stale) {
+				t.Fatalf("callback answer %q does not contain %q", tg.lastAnswer, tc.stale)
+			}
+		})
 	}
 }
 

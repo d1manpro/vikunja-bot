@@ -23,13 +23,35 @@ func TestLoad(t *testing.T) {
 	if cfg.Users[0] != (User{12345, "sample-one"}) || cfg.Users[1] != (User{67890, "sample-two"}) {
 		t.Fatal("tokens were not bound to IDs in configuration order")
 	}
-	if cfg.TelegramProxy != nil || cfg.Database.Address != "mariadb:3306" || cfg.LogLevel != slog.LevelDebug ||
+	if cfg.Language != English || cfg.TelegramProxy != nil || cfg.Database.Address != "mariadb:3306" || cfg.LogLevel != slog.LevelDebug ||
 		cfg.VikunjaURL.String() != "https://vikunja.example.test/prefix" {
 		t.Fatal("defaults or normalized URL are incorrect")
 	}
 
+	for _, tc := range []struct {
+		value string
+		want  Language
+	}{
+		{"en", English},
+		{"ru", Russian},
+		{" RU ", Russian},
+	} {
+		t.Run("BOT_LANGUAGE/"+tc.value, func(t *testing.T) {
+			cfg, err := load(func(key string) string {
+				if key == "BOT_LANGUAGE" {
+					return tc.value
+				}
+				return read(key)
+			})
+			if err != nil || cfg.Language != tc.want {
+				t.Fatalf("language = %q, want %q (error: %v)", cfg.Language, tc.want, err)
+			}
+		})
+	}
+
 	for _, tc := range []struct{ key, value string }{
 		{"BOT_TOKEN", "bad-secret"},
+		{"BOT_LANGUAGE", "de"},
 		{"ALLOWED_TELEGRAM_USER_IDS", "12345"},
 		{"ALLOWED_TELEGRAM_USER_IDS", "12345,12345"},
 		{"ALLOWED_TELEGRAM_USER_IDS", "12345,0"},

@@ -31,7 +31,7 @@ func (ui *interaction) prompt(ctx context.Context, kind string, a action, text s
 func (ui *interaction) promptWithRows(ctx context.Context, kind string, a action, text string, rows keyboard) error {
 	ui.edit = 0
 	rows = append(rows, ui.navigation(a.back)...)
-	messageID, err := ui.show(ctx, text+"\n/cancel — отмена", rows)
+	messageID, err := ui.show(ctx, text+"\n"+ui.tr(msgCancelPrompt), rows)
 	if err != nil {
 		return err
 	}
@@ -49,7 +49,7 @@ func (ui *interaction) receiveText(ctx context.Context, msg *telego.Message) err
 		return err
 	}
 	if dialog.Kind == "" {
-		return ui.render(ctx, "Откройте меню командой /start или создайте задачу командой /add.", ui.navigation(nil))
+		return ui.render(ctx, ui.tr(msgNoActivePrompt), ui.navigation(nil))
 	}
 	if msg.MessageID <= dialog.MessageID || (msg.ReplyToMessage != nil && msg.ReplyToMessage.MessageID != dialog.MessageID) {
 		return nil
@@ -78,15 +78,15 @@ func (ui *interaction) receiveText(ctx context.Context, msg *telego.Message) err
 	case linkDialog:
 		childID, err = service.ParseTaskID(input)
 		if err == nil && childID == dialog.TaskID {
-			err = service.ValidationError("Введите номер другой задачи.")
+			err = service.ErrInvalidRelation
 		}
 	default:
-		return service.ValidationError("Откройте меню командой /start и начните ввод заново.")
+		return ui.render(ctx, ui.tr(msgResetPrompt), ui.navigation(nil))
 	}
 	if err != nil {
 		// The existing prompt and its cancel buttons remain active after invalid text.
 		_, sendErr := ui.bot.telegram.SendMessage(ctx, &telego.SendMessageParams{
-			ChatID: telego.ChatID{ID: ui.chat}, Text: errorText(err),
+			ChatID: telego.ChatID{ID: ui.chat}, Text: ui.errorText(err),
 		})
 		if sendErr != nil {
 			return telegramError{sendErr}
@@ -106,7 +106,7 @@ func (ui *interaction) receiveText(ctx context.Context, msg *telego.Message) err
 		return dbError{err}
 	}
 	if !consumed {
-		return service.ValidationError("Срок ввода истёк. Откройте меню командой /start.")
+		return ui.render(ctx, ui.tr(msgExpiredPrompt), ui.navigation(nil))
 	}
 
 	switch dialog.Kind {
@@ -116,7 +116,7 @@ func (ui *interaction) receiveText(ctx context.Context, msg *telego.Message) err
 			return err
 		}
 		back := action{kind: listAction, project: dialog.ProjectID, view: service.Project}
-		return ui.showTask(ctx, action{kind: taskAction, task: task.ID, back: &back}, "Задача создана.")
+		return ui.showTask(ctx, action{kind: taskAction, task: task.ID, back: &back}, ui.tr(msgTaskCreated))
 	case subtaskDialog:
 		return ui.createSubtask(ctx, a, title)
 	case timezoneDialog:
@@ -127,12 +127,12 @@ func (ui *interaction) receiveText(ctx context.Context, msg *telego.Message) err
 		return ui.settings(ctx)
 	case linkDialog:
 		confirm := action{kind: linkAction, task: a.task, target: child.ID, back: &a}
-		rows := keyboard{{{"Подтвердить", confirm}}}
+		rows := keyboard{{{ui.tr(msgConfirm), confirm}}}
 		back := action{kind: subtasksAction, task: a.task, back: &a}
-		return ui.render(ctx, fmt.Sprintf("Привязать #%d «%s» как подзадачу к #%d?", child.ID, shortenLine(child.Title, 220), a.task),
+		return ui.render(ctx, fmt.Sprintf(ui.tr(msgLinkPrompt), child.ID, shortenLine(child.Title, 220), a.task),
 			append(rows, ui.navigation(&back)...))
 	default:
-		return ui.changeTask(ctx, a, changes, "Задача обновлена.")
+		return ui.changeTask(ctx, a, changes, ui.tr(msgTaskUpdated))
 	}
 }
 
@@ -145,12 +145,12 @@ func (ui *interaction) createSubtask(ctx context.Context, parent action, title s
 		}
 		ui.logError("link newly created subtask", partial.Err)
 		rows := keyboard{
-			{{"Повторить привязку", action{kind: linkAction, task: parent.task, target: partial.Task.ID, back: &parent}}},
-			{{"Открыть созданную задачу", action{kind: taskAction, task: partial.Task.ID, back: &parent}}},
+			{{ui.tr(msgRetryLink), action{kind: linkAction, task: parent.task, target: partial.Task.ID, back: &parent}}},
+			{{ui.tr(msgOpenCreatedTask), action{kind: taskAction, task: partial.Task.ID, back: &parent}}},
 		}
-		return ui.render(ctx, fmt.Sprintf("Задача #%d создана. Vikunja не подтвердил привязку к родительской задаче.", partial.Task.ID),
+		return ui.render(ctx, fmt.Sprintf(ui.tr(msgLinkUnconfirmed), partial.Task.ID),
 			append(rows, ui.navigation(&parent)...))
 	}
 	back := action{kind: subtasksAction, task: parent.task, back: &parent}
-	return ui.showTask(ctx, action{kind: taskAction, task: child.ID, back: &back}, "Подзадача создана.")
+	return ui.showTask(ctx, action{kind: taskAction, task: child.ID, back: &back}, ui.tr(msgSubtaskCreated))
 }

@@ -5,6 +5,7 @@ services:
       dockerfile: Dockerfile
     environment:
       BOT_TOKEN: "${BOT_TOKEN:?Set BOT_TOKEN in .env}"
+      BOT_LANGUAGE: "${BOT_LANGUAGE:-en}"
       ALLOWED_TELEGRAM_USER_IDS: "${ALLOWED_TELEGRAM_USER_IDS:?Set ALLOWED_TELEGRAM_USER_IDS in .env}"
       TELEGRAM_PROXY: "${TELEGRAM_PROXY:-}"
       VIKUNJA_URL: "${VIKUNJA_URL:?Set VIKUNJA_URL in .env}"

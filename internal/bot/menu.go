@@ -12,42 +12,33 @@ import (
 )
 
 func (ui *interaction) menu(ctx context.Context) error {
-	return ui.render(ctx, "Задачи Vikunja", keyboard{
-		{{"Сегодня", action{kind: listAction, view: service.Today}}, {"Предстоящие", action{kind: listAction, view: service.Upcoming}}},
-		{{"Inbox", action{kind: listAction, view: service.Inbox}}, {"Проекты", action{kind: projectsAction}}},
-		{{"Добавить задачу", action{kind: addAction}}},
-		{{"Настройки", action{kind: settingsAction}}, {"Помощь", action{kind: helpAction}}},
+	return ui.render(ctx, ui.tr(msgMenuTitle), keyboard{
+		{{ui.tr(msgToday), action{kind: listAction, view: service.Today}}, {ui.tr(msgUpcoming), action{kind: listAction, view: service.Upcoming}}},
+		{{"Inbox", action{kind: listAction, view: service.Inbox}}, {ui.tr(msgProjects), action{kind: projectsAction}}},
+		{{ui.tr(msgAddTask), action{kind: addAction}}},
+		{{ui.tr(msgSettings), action{kind: settingsAction}}, {ui.tr(msgHelp), action{kind: helpAction}}},
 	})
 }
 
 func (ui *interaction) help(ctx context.Context) error {
-	return ui.render(ctx, `/start — главное меню
-/today — открытые задачи со сроком сегодня
-/upcoming — открытые задачи со сроком начиная с завтра
-/inbox — задачи в проекте Inbox
-/projects — проекты и их задачи
-/add — добавить задачу в Inbox или выбрать проект
-/help — помощь
-/cancel — отменить ввод
-
-Inbox и часовой пояс можно изменить в настройках. В карточке задачи доступны действия и подзадачи. Для связи с существующей задачей используйте её номер #ID из карточки.`, ui.navigation(nil))
+	return ui.render(ctx, ui.tr(msgHelpText), ui.navigation(nil))
 }
 
 func (ui *interaction) settings(ctx context.Context) error {
-	current := "не выбран"
+	current := ui.tr(msgNoInboxSelected)
 	if id := ui.session.Tasks.InboxID(ui.prefs.InboxID); id > 0 {
 		current = ui.projectName(ctx, id)
 	}
-	text := fmt.Sprintf("Настройки\n\nInbox: %s\nЧасовой пояс: %s", shortenLine(current, 100), ui.tz())
+	text := fmt.Sprintf(ui.tr(msgSettingsSummary), shortenLine(current, 100), ui.tz())
 	rows := keyboard{
-		{{"Выбрать проект Inbox", action{kind: inboxPickerAction}}},
-		{{"Часовой пояс", action{kind: timezoneAction}}},
+		{{ui.tr(msgPickInbox), action{kind: inboxPickerAction}}},
+		{{ui.tr(msgTimezone), action{kind: timezoneAction}}},
 	}
 	if ui.prefs.InboxID != 0 {
-		rows = append(rows, []button{{"Inbox из Vikunja", action{kind: resetInboxAction}}})
+		rows = append(rows, []button{{ui.tr(msgUseVikunjaInbox), action{kind: resetInboxAction}}})
 	}
 	if ui.prefs.Timezone != "" {
-		rows = append(rows, []button{{"Часовой пояс из Vikunja", action{kind: resetTimezoneAction}}})
+		rows = append(rows, []button{{ui.tr(msgUseVikunjaTimezone), action{kind: resetTimezoneAction}}})
 	}
 	return ui.render(ctx, text, append(rows, ui.navigation(nil)...))
 }
@@ -66,7 +57,7 @@ func (ui *interaction) add(ctx context.Context, a action) error {
 	if !project.Writable() {
 		return ui.showProjects(ctx, action{kind: addPickerAction, back: a.back})
 	}
-	return ui.prompt(ctx, newTaskDialog, a, "Введите название новой задачи.\nПроект: "+shortenLine(project.Title, 90))
+	return ui.prompt(ctx, newTaskDialog, a, fmt.Sprintf(ui.tr(msgNewTaskPrompt), shortenLine(project.Title, 90)))
 }
 
 func (ui *interaction) message(ctx context.Context, msg *telego.Message) error {
@@ -92,7 +83,7 @@ func (ui *interaction) message(ctx context.Context, msg *telego.Message) error {
 		a.kind = addAction
 	default:
 		if strings.HasPrefix(command[0], "/") {
-			return ui.render(ctx, "Неизвестная команда. Доступные команды: /help.", ui.navigation(nil))
+			return ui.render(ctx, ui.tr(msgUnknownCommand), ui.navigation(nil))
 		}
 		return ui.receiveText(ctx, msg)
 	}

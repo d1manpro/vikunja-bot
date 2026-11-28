@@ -1,6 +1,6 @@
 # vikunja-bot
 
-A self-hosted Telegram bot for managing tasks in [Vikunja](https://vikunja.io/). The Russian-language interface works in private chats with exactly two configured Telegram accounts. Each account uses its own scoped Vikunja API token.
+A self-hosted Telegram bot for managing tasks in [Vikunja](https://vikunja.io/). The bot works in private chats with exactly two configured Telegram accounts. Its interface is available in English and Russian, with English as the default. Each account uses its own scoped Vikunja API token.
 
 ## Features
 
@@ -21,7 +21,7 @@ A self-hosted Telegram bot for managing tasks in [Vikunja](https://vikunja.io/).
 | `/help` | Show commands and usage |
 | `/cancel` | Cancel a text prompt and return to the main menu |
 
-Vikunja stores every task in a project. Give each account a writable project to use as its Inbox. Select it in the bot settings or set the account's **Default project** in Vikunja. `/add` offers a project picker when a writable Inbox is unavailable. The time zone defaults to the Vikunja account's setting, with UTC as the fallback. Enter a due date as `YYYY-MM-DD` or `YYYY-MM-DD HH:MM`. A date without a time uses 23:59 in your configured zone. Send `-` to clear a description, or use **Удалить срок** to clear a deadline.
+Vikunja stores every task in a project. Give each account a writable project to use as its Inbox. Select it in the bot settings or set the account's **Default project** in Vikunja. `/add` offers a project picker when a writable Inbox is unavailable. The time zone defaults to the Vikunja account's setting, with UTC as the fallback. Enter a due date as `YYYY-MM-DD` or `YYYY-MM-DD HH:MM`. A date without a time uses 23:59 in your configured zone. Send `-` to clear a description, or use **Clear due date** to clear a deadline.
 
 ## Requirements
 
@@ -76,6 +76,7 @@ cp .env.example .env
 
 ```dotenv
 BOT_TOKEN=
+BOT_LANGUAGE=en
 ALLOWED_TELEGRAM_USER_IDS=123456789,987654321
 TELEGRAM_PROXY=
 VIKUNJA_URL=https://vikunja.example.com
@@ -94,6 +95,7 @@ LOG_LEVEL=info
 - Set `TELEGRAM_PROXY=socks5://proxy.example.com:1080` for an open proxy or `socks5://user:password@proxy.example.com:1080` for username/password authentication. Percent-encode reserved characters in credentials, such as `@` as `%40`. Leave the variable empty for direct Telegram access.
 - Choose separate strong values for `DB_PASSWORD`, which the bot uses, and `DB_ROOT_PASSWORD`, which Compose passes to MariaDB for initialization. Use single quotes around dotenv values that contain dollar signs. MariaDB initializes users and credentials on an empty volume.
 - Use the Compose service name `mariadb` for `DB_HOST`. For Vikunja and SOCKS5, use addresses reachable from inside the bot container. A loopback address inside that container refers to the bot container itself.
+- `BOT_LANGUAGE` sets the Telegram interface language for both users. Use `en` for English or `ru` for Russian. An omitted or empty value selects English. To switch a running Compose deployment, update `.env` and run `docker compose --env-file .env -f deployments/docker-compose.yml up -d --build bot`.
 - `LOG_LEVEL` accepts standard Go slog levels including `debug`, `info`, `warn` and `error`. Compose sets `HEALTH_FILE` for the bot's internal health probe.
 
 ### 4. Deploy with Docker Compose
@@ -174,7 +176,7 @@ The test suite uses local HTTP mocks and a loopback SOCKS5 server. It requires p
 | Inbox is unavailable | Choose a writable project in the bot settings or set the default project in Vikunja. |
 | MariaDB fails at startup | Verify the service name, port and credentials. An existing volume retains its original users and passwords. |
 | A button has expired | Send `/start` to get a fresh menu. A pending text prompt can still accept input after a restart. |
-| A write has an uncertain result | Check the task in Vikunja before repeating the action. For a created subtask, use **Повторить привязку** to retry only its relation. |
+| A write has an uncertain result | Check the task in Vikunja before repeating the action. For a created subtask, use **Retry linking** to retry only its relation. |
 
 ## License
 

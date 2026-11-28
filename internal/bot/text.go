@@ -12,13 +12,11 @@ import (
 	"golang.org/x/net/html"
 )
 
-var priorityNames = [...]string{"Нет", "Низкий", "Средний", "Высокий", "Срочный", "Сделать сейчас"}
-
-func priorityName(priority int) string {
+func (ui *interaction) priorityName(priority int) string {
 	if priority < 0 || priority >= len(priorityNames) {
 		return fmt.Sprintf("%d", priority)
 	}
-	return priorityNames[priority]
+	return ui.tr(priorityNames[priority])
 }
 
 func textPrefix(s string, limit int) int {
@@ -92,21 +90,21 @@ func plainDescription(rich string, limit int) string {
 
 const detailDescriptionLimit = 3150
 
-func taskText(task vikunja.Task, project string, tz *time.Location, detail bool) string {
+func (ui *interaction) taskText(task vikunja.Task, project string, tz *time.Location, detail bool) string {
 	titleLimit, descLimit := 96, 150
 	if detail {
 		titleLimit, descLimit = 360, detailDescriptionLimit
 	}
-	due := "Не задан"
+	due := ui.tr(msgNoDueDate)
 	if !task.DueDate.IsZero() {
-		due = task.DueDate.In(tz).Format("02.01.2006 15:04 MST")
+		due = task.DueDate.In(tz).Format(ui.tr(msgDueDateLayout))
 	}
-	status := "Открыта"
+	status := ui.tr(msgOpenStatus)
 	if task.Done {
-		status = "Завершена"
+		status = ui.tr(msgCompletedStatus)
 	}
-	text := fmt.Sprintf("#%d %s\nПроект: %s\nПриоритет: %s · Срок: %s\nСтатус: %s",
-		task.ID, shortenLine(task.Title, titleLimit), shortenLine(project, 90), priorityName(task.Priority), due, status)
+	text := fmt.Sprintf(ui.tr(msgTaskCard),
+		task.ID, shortenLine(task.Title, titleLimit), shortenLine(project, 90), ui.priorityName(task.Priority), due, status)
 	if desc := plainDescription(task.Description, descLimit); desc != "" {
 		text += "\n" + desc
 	}

@@ -19,22 +19,22 @@ func (ui *interaction) showTask(ctx context.Context, a action, notice string) er
 		return err
 	}
 	a.kind = taskAction
-	text := taskText(task, ui.projectName(ctx, task.ProjectID), ui.tz(), true)
+	text := ui.taskText(task, ui.projectName(ctx, task.ProjectID), ui.tz(), true)
 	if notice != "" {
 		text = notice + "\n\n" + text
 	}
-	rows := keyboard{{{fmt.Sprintf("Подзадачи (%d)", len(task.Related["subtask"])), action{kind: subtasksAction, task: task.ID, back: &a}}}}
+	rows := keyboard{{{fmt.Sprintf(ui.tr(msgSubtaskCount), len(task.Related["subtask"])), action{kind: subtasksAction, task: task.ID, back: &a}}}}
 	if strings.HasSuffix(plainDescription(task.Description, detailDescriptionLimit), "…") {
-		rows = append(rows, []button{{"Описание целиком", action{kind: readDescriptionAction, task: task.ID, back: &a}}})
+		rows = append(rows, []button{{ui.tr(msgFullDescription), action{kind: readDescriptionAction, task: task.ID, back: &a}}})
 	}
 	if task.MaxPermission != nil && *task.MaxPermission >= 1 {
 		rows = append(rows,
-			[]button{{"Название", action{kind: titleAction, task: task.ID, back: &a}}, {"Описание", action{kind: descriptionAction, task: task.ID, back: &a}}},
-			[]button{{"Срок", action{kind: dueAction, task: task.ID, back: &a}}, {"Приоритет", action{kind: priorityPickerAction, task: task.ID, back: &a}}},
-			[]button{{"Переместить", action{kind: movePickerAction, task: task.ID, back: &a}}, {"Удалить", action{kind: deletePromptAction, task: task.ID, back: &a}}},
+			[]button{{ui.tr(msgTitle), action{kind: titleAction, task: task.ID, back: &a}}, {ui.tr(msgDescription), action{kind: descriptionAction, task: task.ID, back: &a}}},
+			[]button{{ui.tr(msgDueDate), action{kind: dueAction, task: task.ID, back: &a}}, {ui.tr(msgPriority), action{kind: priorityPickerAction, task: task.ID, back: &a}}},
+			[]button{{ui.tr(msgMove), action{kind: movePickerAction, task: task.ID, back: &a}}, {ui.tr(msgDelete), action{kind: deletePromptAction, task: task.ID, back: &a}}},
 		)
 		if !task.Done {
-			rows = append(rows, []button{{"Завершить", action{kind: completeAction, task: task.ID, back: a.back}}})
+			rows = append(rows, []button{{ui.tr(msgComplete), action{kind: completeAction, task: task.ID, back: a.back}}})
 		}
 	}
 	return ui.render(ctx, text, append(rows, ui.navigation(a.back)...))
@@ -56,27 +56,27 @@ func (ui *interaction) showDescription(ctx context.Context, a action) error {
 		}
 	}
 	page := min(max(1, a.page), len(sections))
-	title := fmt.Sprintf("Описание задачи #%d%s", task.ID, pageLabel(page, len(sections)))
+	title := fmt.Sprintf(ui.tr(msgDescriptionTitle), task.ID, pageLabel(page, len(sections)))
 	text := sections[page-1]
 	if text == "" {
-		text = "Описание пустое."
+		text = ui.tr(msgEmptyDescription)
 	}
-	return ui.render(ctx, title+"\n\n"+text, append(keyboard{pages(a, page, len(sections))}, ui.navigation(a.back)...))
+	return ui.render(ctx, title+"\n\n"+text, append(keyboard{ui.pages(a, page, len(sections))}, ui.navigation(a.back)...))
 }
 
 func (ui *interaction) duePrompt(ctx context.Context, a action) error {
-	text := "Введите дату в формате ГГГГ-ММ-ДД или ГГГГ-ММ-ДД ЧЧ:ММ.\nЧасовой пояс: " + ui.tz().String()
+	text := fmt.Sprintf("%s\n%s: %s", ui.tr(msgEnterDueDate), ui.tr(msgTimezone), ui.tz())
 	clear := a
 	clear.kind = clearDueAction
-	return ui.promptWithRows(ctx, dueDialog, a, text, keyboard{{{"Удалить срок", clear}}})
+	return ui.promptWithRows(ctx, dueDialog, a, text, keyboard{{{ui.tr(msgClearDueDate), clear}}})
 }
 
 func (ui *interaction) priorities(ctx context.Context, a action) error {
 	rows := keyboard{}
 	for n, label := range priorityNames {
-		rows = append(rows, []button{{label, action{kind: setPriorityAction, task: a.task, priority: n, back: a.back}}})
+		rows = append(rows, []button{{ui.tr(label), action{kind: setPriorityAction, task: a.task, priority: n, back: a.back}}})
 	}
-	return ui.render(ctx, "Приоритет задачи", append(rows, ui.navigation(a.back)...))
+	return ui.render(ctx, ui.tr(msgPriorityPickerTitle), append(rows, ui.navigation(a.back)...))
 }
 
 func (ui *interaction) changeTask(ctx context.Context, a action, changes vikunja.TaskChanges, notice string) error {
@@ -85,7 +85,7 @@ func (ui *interaction) changeTask(ctx context.Context, a action, changes vikunja
 		return err
 	}
 	if changes.Done != nil && *changes.Done && !task.Done {
-		notice = "Vikunja оставил повторяющуюся задачу открытой и обновил расписание."
+		notice = ui.tr(msgRecurringTaskRescheduled)
 	}
 	back := a.back
 	if back != nil && back.kind == taskAction {
@@ -101,8 +101,8 @@ func (ui *interaction) deletePrompt(ctx context.Context, a action) error {
 	}
 	confirm := a
 	confirm.kind = deleteAction
-	text := fmt.Sprintf("Удалить задачу #%d «%s»?", task.ID, shortenLine(task.Title, 220))
-	rows := keyboard{{{"Да, удалить", confirm}}}
+	text := fmt.Sprintf(ui.tr(msgDeletePrompt), task.ID, shortenLine(task.Title, 220))
+	rows := keyboard{{{ui.tr(msgConfirmDelete), confirm}}}
 	return ui.render(ctx, text, append(rows, ui.navigation(a.back)...))
 }
 
@@ -115,10 +115,10 @@ func (ui *interaction) deleteTask(ctx context.Context, a action) error {
 		back = a.back.back
 	}
 	if back != nil {
-		ui.notice = "Задача удалена."
+		ui.notice = ui.tr(msgTaskDeleted)
 		return ui.dispatch(ctx, *back)
 	}
-	return ui.render(ctx, "Задача удалена.", ui.navigation(nil))
+	return ui.render(ctx, ui.tr(msgTaskDeleted), ui.navigation(nil))
 }
 
 func (ui *interaction) subtasks(ctx context.Context, a action, notice string) error {
@@ -138,10 +138,11 @@ func (ui *interaction) subtasks(ctx context.Context, a action, notice string) er
 		text.WriteString(notice)
 		text.WriteString("\n\n")
 	}
-	fmt.Fprintf(&text, "Подзадачи #%d %s%s", task.ID, shortenLine(task.Title, 100), pageLabel(page, total))
+	fmt.Fprintf(&text, ui.tr(msgSubtasksTitle), task.ID, shortenLine(task.Title, 100), pageLabel(page, total))
 	rows := keyboard{}
 	if len(children) == 0 {
-		text.WriteString("\n\nПодзадач нет.")
+		text.WriteString("\n\n")
+		text.WriteString(ui.tr(msgNoSubtasks))
 	}
 	for _, child := range children[(page-1)*6 : min(page*6, len(children))] {
 		status := "○"
@@ -150,15 +151,15 @@ func (ui *interaction) subtasks(ctx context.Context, a action, notice string) er
 		}
 		row := []button{{fmt.Sprintf("%s #%d %s", status, child.ID, child.Title), action{kind: taskAction, task: child.ID, back: &a}}}
 		if writable {
-			row = append(row, button{"Отвязать", action{kind: unlinkPromptAction, task: task.ID, target: child.ID, back: &a}})
+			row = append(row, button{ui.tr(msgUnlink), action{kind: unlinkPromptAction, task: task.ID, target: child.ID, back: &a}})
 		}
 		rows = append(rows, row)
 	}
-	rows = append(rows, pages(a, page, total))
+	rows = append(rows, ui.pages(a, page, total))
 	if writable {
 		rows = append(rows,
-			[]button{{"Новая подзадача", action{kind: addSubtaskAction, task: task.ID, back: &a}}},
-			[]button{{"Привязать существующую", action{kind: linkPromptAction, task: task.ID, back: &a}}},
+			[]button{{ui.tr(msgNewSubtask), action{kind: addSubtaskAction, task: task.ID, back: &a}}},
+			[]button{{ui.tr(msgLinkExisting), action{kind: linkPromptAction, task: task.ID, back: &a}}},
 		)
 	}
 	return ui.render(ctx, text.String(), append(rows, ui.navigation(a.back)...))
@@ -172,8 +173,8 @@ func (ui *interaction) unlinkPrompt(ctx context.Context, a action) error {
 		confirm.page = a.back.page
 		confirm.back = a.back.back
 	}
-	rows := keyboard{{{"Да, удалить связь", confirm}}}
-	text := fmt.Sprintf("Удалить связь задачи #%d с подзадачей #%d? Подзадача останется в проекте.", a.task, a.target)
+	rows := keyboard{{{ui.tr(msgConfirmUnlink), confirm}}}
+	text := fmt.Sprintf(ui.tr(msgUnlinkPrompt), a.task, a.target)
 	return ui.render(ctx, text, append(rows, ui.navigation(a.back)...))
 }
 

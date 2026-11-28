@@ -51,7 +51,21 @@ type ValidationError string
 
 func (e ValidationError) Error() string { return string(e) }
 
-var ErrNoInbox = ValidationError("Назначьте проект Inbox в настройках.")
+const (
+	ErrNoInbox            ValidationError = "inbox project not configured"
+	ErrInvalidProject     ValidationError = "invalid project"
+	ErrInvalidView        ValidationError = "unknown task view"
+	ErrInvalidTask        ValidationError = "invalid task ID"
+	ErrProjectReadOnly    ValidationError = "project requires write access"
+	ErrInvalidPriority    ValidationError = "invalid task priority"
+	ErrInvalidRelation    ValidationError = "invalid task relation"
+	ErrInvalidTaskIDInput ValidationError = "task ID input must be a positive integer"
+	ErrParentReadOnly     ValidationError = "parent task requires write access"
+	ErrInvalidTitle       ValidationError = "invalid task title"
+	ErrInvalidDescription ValidationError = "invalid task description"
+	ErrInvalidTimezone    ValidationError = "invalid IANA time zone"
+	ErrInvalidDueDate     ValidationError = "invalid due date"
+)
 
 func (s Tasks) InboxID(override int64) int64 {
 	if override > 0 {
@@ -77,12 +91,12 @@ func (s Tasks) List(ctx context.Context, view TaskView, projectID int64, page in
 		}
 	case Project:
 		if projectID <= 0 {
-			return vikunja.Page[vikunja.Task]{}, ValidationError("Некорректный проект.")
+			return vikunja.Page[vikunja.Task]{}, ErrInvalidProject
 		}
 	case Today, Upcoming:
 		projectID = 0
 	default:
-		return vikunja.Page[vikunja.Task]{}, ValidationError("Неизвестный раздел.")
+		return vikunja.Page[vikunja.Task]{}, ErrInvalidView
 	}
 	return s.api.Tasks(ctx, projectID, dateFilter(view, now, tz), max(1, page), TaskPageSize)
 }
@@ -127,14 +141,14 @@ func (s Tasks) Projects(ctx context.Context, page int) (vikunja.Page[vikunja.Pro
 
 func (s Tasks) Project(ctx context.Context, id int64) (vikunja.Project, error) {
 	if id <= 0 {
-		return vikunja.Project{}, ValidationError("Некорректный проект.")
+		return vikunja.Project{}, ErrInvalidProject
 	}
 	return s.api.Project(ctx, id)
 }
 
 func (s Tasks) Task(ctx context.Context, id int64) (vikunja.Task, error) {
 	if id <= 0 {
-		return vikunja.Task{}, ValidationError("Некорректный номер задачи.")
+		return vikunja.Task{}, ErrInvalidTask
 	}
 	return s.api.Task(ctx, id)
 }
@@ -145,7 +159,7 @@ func (s Tasks) CheckWritableProject(ctx context.Context, id int64) error {
 		return err
 	}
 	if !project.Writable() {
-		return ValidationError("Для этого проекта нужны права на запись.")
+		return ErrProjectReadOnly
 	}
 	return nil
 }
@@ -163,20 +177,20 @@ func (s Tasks) Create(ctx context.Context, projectID int64, title string) (vikun
 
 func (s Tasks) Update(ctx context.Context, id int64, changes vikunja.TaskChanges) (vikunja.Task, error) {
 	if id <= 0 {
-		return vikunja.Task{}, ValidationError("Некорректный номер задачи.")
+		return vikunja.Task{}, ErrInvalidTask
 	}
 	if changes.ProjectID != nil && *changes.ProjectID <= 0 {
-		return vikunja.Task{}, ValidationError("Некорректный проект.")
+		return vikunja.Task{}, ErrInvalidProject
 	}
 	if changes.Priority != nil && (*changes.Priority < 0 || *changes.Priority > 5) {
-		return vikunja.Task{}, ValidationError("Выберите приоритет от 0 до 5.")
+		return vikunja.Task{}, ErrInvalidPriority
 	}
 	return s.api.UpdateTask(ctx, id, changes)
 }
 
 func (s Tasks) Delete(ctx context.Context, id int64) error {
 	if id <= 0 {
-		return ValidationError("Некорректный номер задачи.")
+		return ErrInvalidTask
 	}
 	return s.api.DeleteTask(ctx, id)
 }
@@ -197,7 +211,7 @@ func (s Tasks) Unlink(ctx context.Context, parentID, childID int64) error {
 
 func checkRelation(parentID, childID int64) error {
 	if parentID <= 0 || childID <= 0 || parentID == childID {
-		return ValidationError("Выберите другую задачу для связи.")
+		return ErrInvalidRelation
 	}
 	return nil
 }
@@ -205,7 +219,7 @@ func checkRelation(parentID, childID int64) error {
 func ParseTaskID(text string) (int64, error) {
 	id, err := strconv.ParseInt(strings.TrimSpace(text), 10, 64)
 	if err != nil || id <= 0 {
-		return 0, ValidationError("Введите положительный номер задачи.")
+		return 0, ErrInvalidTaskIDInput
 	}
 	return id, nil
 }
@@ -224,7 +238,7 @@ func (s Tasks) CreateSubtask(ctx context.Context, parentID int64, title string) 
 		return vikunja.Task{}, err
 	}
 	if parent.MaxPermission != nil && *parent.MaxPermission < 1 {
-		return vikunja.Task{}, ValidationError("Для родительской задачи нужны права на запись.")
+		return vikunja.Task{}, ErrParentReadOnly
 	}
 	child, err := s.Create(ctx, parent.ProjectID, title)
 	if err != nil {

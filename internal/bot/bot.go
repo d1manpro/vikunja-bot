@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/d1manpro/vikunja-bot/internal/config"
 	"github.com/d1manpro/vikunja-bot/internal/service"
 	"github.com/d1manpro/vikunja-bot/internal/storage"
 	"github.com/d1manpro/vikunja-bot/internal/telegram"
@@ -40,6 +41,7 @@ type User struct {
 }
 
 type Bot struct {
+	language config.Language
 	telegram Telegram
 	store    Store
 	log      *slog.Logger
@@ -51,8 +53,8 @@ type session struct {
 	screen screen
 }
 
-func New(client Telegram, store Store, log *slog.Logger, users [2]User) *Bot {
-	b := &Bot{telegram: client, store: store, log: log, users: make(map[int64]*session, len(users))}
+func New(client Telegram, store Store, log *slog.Logger, users [2]User, language config.Language) *Bot {
+	b := &Bot{language: language, telegram: client, store: store, log: log, users: make(map[int64]*session, len(users))}
 	for _, user := range users {
 		b.users[user.Key.TelegramID] = &session{User: user}
 	}
@@ -132,7 +134,7 @@ func (b *Bot) handle(ctx context.Context, s *session, in incoming) {
 	}
 	if err != nil && ctx.Err() == nil {
 		ui.logError("handle update", err)
-		if _, renderErr := ui.show(ctx, errorText(err), ui.navigation(nil)); renderErr != nil {
+		if _, renderErr := ui.show(ctx, ui.errorText(err), ui.navigation(nil)); renderErr != nil {
 			ui.logError("show error", renderErr)
 		}
 	} else if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -145,7 +147,7 @@ func (ui *interaction) callback(ctx context.Context, callback *telego.CallbackQu
 	a, ok := ui.session.screen.take(ui.chat, msgID, callback.Data, time.Now())
 	answer := &telego.AnswerCallbackQueryParams{CallbackQueryID: callback.ID}
 	if !ok {
-		answer.Text = "Кнопка устарела. Откройте меню командой /start."
+		answer.Text = ui.tr(msgExpiredButton)
 	}
 	ackCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	if err := ui.bot.telegram.AnswerCallbackQuery(ackCtx, answer); err != nil {
@@ -214,29 +216,32 @@ func (ui *interaction) logError(operation string, err error) {
 	ui.bot.log.Log(context.Background(), level, "bot operation failed", attrs...)
 }
 
-func errorText(err error) string {
+func (ui *interaction) errorText(err error) string {
 	var validation service.ValidationError
 	var apiErr *vikunja.APIError
 	var database dbError
 	var telegramCall telegramError
 	switch {
 	case errors.As(err, &validation):
-		return validation.Error()
+		if p, ok := validationPhrases[validation]; ok {
+			return ui.tr(p)
+		}
+		return ui.tr(msgInvalidInput)
 	case errors.As(err, &database):
-		return "Хранилище настроек временно недоступно. Попробуйте позже."
+		return ui.tr(msgStorageUnavailable)
 	case errors.As(err, &telegramCall):
-		return "Telegram временно недоступен. Откройте /start, чтобы проверить результат."
+		return ui.tr(msgTelegramUnavailable)
 	case errors.As(err, &apiErr):
 		switch apiErr.Status {
 		case http.StatusUnauthorized, http.StatusForbidden:
-			return "Vikunja отклонил запрос. Проверьте права проекта и API-токена."
+			return ui.tr(msgVikunjaForbidden)
 		case http.StatusNotFound, http.StatusGone:
-			return "Задача или проект больше не доступны."
+			return ui.tr(msgResourceUnavailable)
 		case http.StatusBadRequest, http.StatusConflict, http.StatusUnprocessableEntity:
-			return "Vikunja не принял изменение. Проверьте данные и текущее состояние задачи."
+			return ui.tr(msgChangeRejected)
 		}
 	}
-	return "Не удалось подтвердить результат запроса. Проверьте состояние в Vikunja перед повтором."
+	return ui.tr(msgRequestUnconfirmed)
 }
 
 func statusIs(err error, statuses ...int) bool {

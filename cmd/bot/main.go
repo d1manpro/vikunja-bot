@@ -105,6 +105,6 @@ func run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	cancel()
 
 	log.Info("starting Telegram long polling", "socks5_enabled", cfg.TelegramProxy != nil, "allowed_users", len(users))
-	app := bot.New(tg, db, log, users)
+	app := bot.New(tg, db, log, users, cfg.Language)
 	return telegram.Poll(ctx, tg, app.HandleBatch, log, contact)
 }

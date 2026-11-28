@@ -144,24 +144,24 @@ func (ui *interaction) render(ctx context.Context, text string, rows keyboard) e
 }
 
 func (ui *interaction) navigation(back *action) keyboard {
-	menu := button{"Главное меню", action{kind: menuAction}}
+	menu := button{ui.tr(msgMainMenu), action{kind: menuAction}}
 	if back == nil || back.kind == menuAction {
 		return keyboard{{menu}}
 	}
-	return keyboard{{{"‹ Назад", *back}, menu}}
+	return keyboard{{{ui.tr(msgBack), *back}, menu}}
 }
 
-func pages(a action, page, total int) []button {
+func (ui *interaction) pages(a action, page, total int) []button {
 	var row []button
 	if page > 1 {
 		prev := a
 		prev.page = page - 1
-		row = append(row, button{"‹ Предыдущая", prev})
+		row = append(row, button{ui.tr(msgPrevious), prev})
 	}
 	if page < total {
 		next := a
 		next.page = page + 1
-		row = append(row, button{"Следующая ›", next})
+		row = append(row, button{ui.tr(msgNext), next})
 	}
 	return row
 }

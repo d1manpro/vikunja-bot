@@ -26,8 +26,16 @@ type Database struct {
 	Name     string
 }
 
+type Language string
+
+const (
+	English Language = "en"
+	Russian Language = "ru"
+)
+
 type Config struct {
 	BotToken      string
+	Language      Language
 	Users         [2]User
 	TelegramProxy *url.URL
 	VikunjaURL    *url.URL
@@ -46,6 +54,14 @@ func load(env func(string) string) (Config, error) {
 	cfg.BotToken = env("BOT_TOKEN")
 	if !botTokenPattern.MatchString(cfg.BotToken) {
 		return cfg, errors.New("BOT_TOKEN must be a Telegram bot token")
+	}
+	switch Language(strings.ToLower(strings.TrimSpace(env("BOT_LANGUAGE")))) {
+	case "", English:
+		cfg.Language = English
+	case Russian:
+		cfg.Language = Russian
+	default:
+		return cfg, errors.New("BOT_LANGUAGE must be en or ru")
 	}
 
 	ids := strings.Split(env("ALLOWED_TELEGRAM_USER_IDS"), ",")
