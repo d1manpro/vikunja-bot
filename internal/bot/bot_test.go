@@ -111,16 +111,27 @@ func (s *fakeStore) ConsumeDialog(_ context.Context, key storage.Key, d storage.
 type fakeTasks struct {
 	service.TaskAPI
 	updated, created int
+	subtasks         []vikunja.Task
 }
 
 func (f *fakeTasks) Project(_ context.Context, id int64) (vikunja.Project, error) {
 	return vikunja.Project{ID: id, Title: "Inbox", MaxPermission: new(2)}, nil
 }
 
+func (f *fakeTasks) Tasks(_ context.Context, project int64, filter string, page, _ int) (vikunja.Page[vikunja.Task], error) {
+	result := vikunja.Page[vikunja.Task]{}
+	if page == 1 && (f.updated == 0 || filter != "done = false") {
+		result.Items = []vikunja.Task{{ID: 123, ProjectID: project, Title: "Inbox test task", Done: f.updated > 0}}
+		result.TotalPages = 1
+	}
+	return result, nil
+}
+
 func (f *fakeTasks) Task(_ context.Context, id int64) (vikunja.Task, error) {
 	return vikunja.Task{
 		ID: id, ProjectID: 15, Title: "Задача из Vikunja", Description: "Original description",
 		MaxPermission: new(2), Done: f.updated > 0,
+		Related: map[string][]vikunja.Task{"subtask": f.subtasks},
 	}, nil
 }
 
@@ -280,5 +291,73 @@ func TestPlainTextAndTelegramLimit(t *testing.T) {
 	}
 	if got := shorten(strings.Repeat("🙂", 8), 5); got != "🙂🙂…" {
 		t.Errorf("unexpected UTF-16 truncation: %q", got)
+	}
+}
+
+func TestSubtasksPaginateOnlyActiveTasks(t *testing.T) {
+	app, tg, _, api, _ := newTestBot(config.Russian)
+	ui := interaction{bot: app, session: app.users[11], chat: 11}
+	for id := int64(1); id <= 13; id++ {
+		api.subtasks = append(api.subtasks, vikunja.Task{ID: id, Done: id <= 6})
+	}
+	checkPage := func(page int, label string, first, last int64) {
+		t.Helper()
+		if err := ui.subtasks(t.Context(), action{task: 20, page: page}, ""); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(tg.lastText, label) {
+			t.Errorf("page %d: unexpected heading %q", page, tg.lastText)
+		}
+		count := 0
+		for _, a := range ui.session.screen.actions {
+			if a.kind != taskAction {
+				continue
+			}
+			count++
+			if a.task < first || a.task > last {
+				t.Errorf("page %d: unexpected subtask %d", page, a.task)
+			}
+		}
+		if count != int(last-first+1) {
+			t.Errorf("page %d: got %d subtask buttons, want %d", page, count, last-first+1)
+		}
+	}
+
+	checkPage(1, "1/2", 7, 12)
+	checkPage(2, "2/2", 13, 13)
+	api.subtasks[12].Done = true
+	checkPage(2, "Подзадачи", 7, 12)
+	api.subtasks = api.subtasks[:6]
+	checkPage(2, "Нет активных подзадач.", 1, 0)
+}
+
+func TestInboxRefreshAfterCompletion(t *testing.T) {
+	app, tg, _, api, _ := newTestBot(config.English)
+	handle := func(update telego.Update) {
+		app.HandleBatch(t.Context(), []telego.Update{update})
+	}
+	click := func(kind actionKind) {
+		t.Helper()
+		screen := app.users[11].screen
+		for token, a := range screen.actions {
+			if a.kind == kind {
+				handle(callbackUpdate(11, 11, screen.messageID, token))
+				return
+			}
+		}
+		t.Fatalf("missing action %v in %q", kind, tg.lastText)
+	}
+	handle(messageUpdate(11, 11, 80, "private", "/inbox"))
+	if !strings.Contains(tg.lastText, "Inbox test task") {
+		t.Fatalf("active task is missing in %q", tg.lastText)
+	}
+	click(taskAction)
+	click(completeAction)
+	if api.updated != 1 {
+		t.Fatalf("expected one completion, got %d", api.updated)
+	}
+	click(listAction)
+	if !strings.Contains(tg.lastText, "No active tasks.") || strings.Contains(tg.lastText, "Inbox test task") {
+		t.Fatalf("unexpected refreshed Inbox %q", tg.lastText)
 	}
 }

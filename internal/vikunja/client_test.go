@@ -27,7 +27,7 @@ func TestRESTContract(t *testing.T) {
 		{"GET", "projects", "expand=permissions&page=2&per_page=8", "", `{"items":[{"id":3,"title":"Inbox","max_permission":2}],"page":2,"per_page":8,"total_pages":3}`, 200},
 		{"GET", "projects/3", "", "", `{"id":3,"title":"Inbox","max_permission":2}`, 200},
 		{"GET", "tasks", "filter=done+%3D+false&page=2&per_page=6&sort_by=due_date&sort_by=id", "", `{"items":[{"id":4,"title":"Task","project_id":3}],"page":2,"total_pages":4}`, 200},
-		{"GET", "projects/3/tasks", "page=1&per_page=6&sort_by=id", "", `{"items":[]}`, 200},
+		{"GET", "projects/3/tasks", "filter=done+%3D+false&page=1&per_page=6&sort_by=id", "", `{"items":[]}`, 200},
 		{"GET", "tasks/4", "expand=subtasks", "", `{"id":4,"max_permission":1,"related_tasks":{"subtask":[{"id":5}]}}`, 200},
 		{"POST", "projects/3/tasks", "", `{"title":"New"}`, `{"id":6,"project_id":3}`, 201},
 		{"PATCH", "tasks/4", "", `{"description":"","project_id":8,"due_date":"0001-01-01T00:00:00Z","priority":0,"done":false}`, `{"id":4,"project_id":8}`, 200},
@@ -87,7 +87,7 @@ func TestRESTContract(t *testing.T) {
 	if err != nil || len(tasks.Items) != 1 || tasks.Items[0].ID != 4 || tasks.TotalPages != 4 {
 		t.Fatalf("list tasks: %+v, %v", tasks, err)
 	}
-	if _, err = c.Tasks(ctx, 3, "", 1, 6); err != nil {
+	if _, err = c.Tasks(ctx, 3, "done = false", 1, 6); err != nil {
 		t.Fatal(err)
 	}
 	task, err := c.Task(ctx, 4)

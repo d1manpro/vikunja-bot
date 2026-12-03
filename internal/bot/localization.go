@@ -40,7 +40,7 @@ var (
 	msgAddPickerTitle     = phrase{"Choose a project for the new task", "Выберите проект для новой задачи"}
 	msgNoMatchingProjects = phrase{"No matching projects on this page.", "На этой странице нет подходящих проектов."}
 	msgInboxUnavailable   = phrase{"Your Inbox project is unavailable. Choose another project.", "Проект Inbox недоступен. Выберите другой проект."}
-	msgNoTasks            = phrase{"No tasks.", "Задач нет."}
+	msgNoTasks            = phrase{"No active tasks.", "Нет активных задач."}
 
 	msgMainMenu = phrase{"Main menu", "Главное меню"}
 	msgBack     = phrase{"‹ Back", "‹ Назад"}
@@ -65,7 +65,7 @@ var (
 	msgConfirmDelete            = phrase{"Yes, delete", "Да, удалить"}
 	msgTaskDeleted              = phrase{"Task deleted.", "Задача удалена."}
 	msgSubtasksTitle            = phrase{"Subtasks for #%d %s%s", "Подзадачи #%d %s%s"}
-	msgNoSubtasks               = phrase{"No subtasks.", "Подзадач нет."}
+	msgNoSubtasks               = phrase{"No active subtasks.", "Нет активных подзадач."}
 	msgUnlink                   = phrase{"Unlink", "Отвязать"}
 	msgNewSubtask               = phrase{"New subtask", "Новая подзадача"}
 	msgLinkExisting             = phrase{"Link an existing task", "Привязать существующую"}

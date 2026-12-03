@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/d1manpro/vikunja-bot/internal/service"
 	"github.com/d1manpro/vikunja-bot/internal/vikunja"
 )
 
@@ -23,7 +24,7 @@ func (ui *interaction) showTask(ctx context.Context, a action, notice string) er
 	if notice != "" {
 		text = notice + "\n\n" + text
 	}
-	rows := keyboard{{{fmt.Sprintf(ui.tr(msgSubtaskCount), len(task.Related["subtask"])), action{kind: subtasksAction, task: task.ID, back: &a}}}}
+	rows := keyboard{{{fmt.Sprintf(ui.tr(msgSubtaskCount), len(activeSubtasks(task))), action{kind: subtasksAction, task: task.ID, back: &a}}}}
 	if strings.HasSuffix(plainDescription(task.Description, detailDescriptionLimit), "…") {
 		rows = append(rows, []button{{ui.tr(msgFullDescription), action{kind: readDescriptionAction, task: task.ID, back: &a}}})
 	}
@@ -121,15 +122,26 @@ func (ui *interaction) deleteTask(ctx context.Context, a action) error {
 	return ui.render(ctx, ui.tr(msgTaskDeleted), ui.navigation(nil))
 }
 
+func activeSubtasks(task vikunja.Task) []vikunja.Task {
+	var active []vikunja.Task
+	for _, child := range task.Related["subtask"] {
+		if !child.Done {
+			active = append(active, child)
+		}
+	}
+	return active
+}
+
 func (ui *interaction) subtasks(ctx context.Context, a action, notice string) error {
 	task, err := ui.session.Tasks.Task(ctx, a.task)
 	if err != nil {
 		return err
 	}
 	a.kind = subtasksAction
-	children := task.Related["subtask"]
+	children := activeSubtasks(task)
 	slices.SortFunc(children, func(a, b vikunja.Task) int { return cmp.Compare(a.ID, b.ID) })
-	total := (len(children) + 5) / 6
+	const size = service.TaskPageSize
+	total := (len(children) + size - 1) / size
 	page := min(max(1, a.page), max(1, total))
 	a.page = page
 	writable := task.MaxPermission != nil && *task.MaxPermission >= 1
@@ -144,12 +156,8 @@ func (ui *interaction) subtasks(ctx context.Context, a action, notice string) er
 		text.WriteString("\n\n")
 		text.WriteString(ui.tr(msgNoSubtasks))
 	}
-	for _, child := range children[(page-1)*6 : min(page*6, len(children))] {
-		status := "○"
-		if child.Done {
-			status = "✓"
-		}
-		row := []button{{fmt.Sprintf("%s #%d %s", status, child.ID, child.Title), action{kind: taskAction, task: child.ID, back: &a}}}
+	for _, child := range children[(page-1)*size : min(page*size, len(children))] {
+		row := []button{{fmt.Sprintf("○ #%d %s", child.ID, child.Title), action{kind: taskAction, task: child.ID, back: &a}}}
 		if writable {
 			row = append(row, button{ui.tr(msgUnlink), action{kind: unlinkPromptAction, task: task.ID, target: child.ID, back: &a}})
 		}

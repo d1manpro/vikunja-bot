@@ -98,20 +98,21 @@ func (s Tasks) List(ctx context.Context, view TaskView, projectID int64, page in
 	default:
 		return vikunja.Page[vikunja.Task]{}, ErrInvalidView
 	}
-	return s.api.Tasks(ctx, projectID, dateFilter(view, now, tz), max(1, page), TaskPageSize)
+	return s.api.Tasks(ctx, projectID, taskFilter(view, now, tz), max(1, page), TaskPageSize)
 }
 
-func dateFilter(view TaskView, now time.Time, tz *time.Location) string {
+func taskFilter(view TaskView, now time.Time, tz *time.Location) string {
+	const active = "done = false"
 	if view != Today && view != Upcoming {
-		return ""
+		return active
 	}
 	local := now.In(tz)
 	date := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC)
 	tomorrow := dayStart(date.AddDate(0, 0, 1), tz).Format(time.RFC3339)
 	if view == Today {
-		return "done = false && due_date >= '" + dayStart(date, tz).Format(time.RFC3339) + "' && due_date < '" + tomorrow + "'"
+		return active + " && due_date >= '" + dayStart(date, tz).Format(time.RFC3339) + "' && due_date < '" + tomorrow + "'"
 	}
-	return "done = false && due_date >= '" + tomorrow + "'"
+	return active + " && due_date >= '" + tomorrow + "'"
 }
 
 // dayStart converts a civil date represented in UTC to its first instant in tz.

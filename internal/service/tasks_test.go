@@ -64,9 +64,11 @@ func TestListAndSettings(t *testing.T) {
 	if _, err := tasks.List(t.Context(), Inbox, 0, 1, now, tz); !errors.Is(err, ErrNoInbox) {
 		t.Fatalf("expected a missing Inbox, got %v", err)
 	}
-	_, err = tasks.List(t.Context(), Inbox, 12, 1, now, tz)
-	if err != nil || api.projectID != 12 || api.filter != "" {
-		t.Fatalf("inbox should include all tasks in project 12: %v", err)
+	for _, view := range []TaskView{Inbox, Project} {
+		_, err := tasks.List(t.Context(), view, 12, 2, now, tz)
+		if err != nil || api.projectID != 12 || api.page != 2 || api.size != TaskPageSize || api.filter != "done = false" {
+			t.Errorf("%s query %q, project %d, page %d, size %d, error %v", view, api.filter, api.projectID, api.page, api.size, err)
+		}
 	}
 }
 
@@ -77,7 +79,7 @@ func TestTodayWhenMidnightIsSkipped(t *testing.T) {
 	}
 	now := time.Date(2024, 9, 8, 12, 0, 0, 0, time.UTC)
 	want := "done = false && due_date >= '2024-09-08T04:00:00Z' && due_date < '2024-09-09T03:00:00Z'"
-	if got := dateFilter(Today, now, tz); got != want {
+	if got := taskFilter(Today, now, tz); got != want {
 		t.Errorf("midnight clock change produced %s, want %s", got, want)
 	}
 }

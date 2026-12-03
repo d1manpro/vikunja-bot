@@ -47,6 +47,8 @@ func (c *Client) Tasks(ctx context.Context, projectID int64, filter string, page
 	q.Set("sort_by", "id")
 	if filter != "" {
 		q.Set("filter", filter)
+	}
+	if projectID <= 0 && filter != "" {
 		q.Set("sort_by", "due_date")
 		q.Add("sort_by", "id")
 	}
